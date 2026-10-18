@@ -1,0 +1,21 @@
+ARCHITECTURE.md
+  s_600da0793cc28b::t_3000b3e1266e3e 174-178,205-207
+docs/core/PLAN.md
+  s_600da0793cc28b::t_78cff5b463dbd9 53-59,67-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c843117ee88ccfb9cb85a76a0b00ae4117b83d55",
+  "prompts": {},
+  "sessions": {
+    "s_600da0793cc28b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4af32820-67ac-4391-b2e4-2f13cc5383ec",
+        "model": "unknown"
+      },
+      "human_author": "Rohit Nair <6954311+rnair98@users.noreply.github.com>"
+    }
+  }
+}
