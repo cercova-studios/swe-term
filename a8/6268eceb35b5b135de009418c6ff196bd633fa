@@ -1,0 +1,24 @@
+docs/cross-project/obsidian-agent.md
+  s_600da0793cc28b::t_ab41b49ba44d78 1-22
+docs/core/PLAN.md
+  s_600da0793cc28b::t_221106664dc41e 13-21,51-52,58-59,68-69,75-76,133-134,138-139
+ARCHITECTURE.md
+  s_600da0793cc28b::t_221106664dc41e 27-34,64-65,194-200
+  s_600da0793cc28b::t_3f80e1f6f86d4c 201-204,291-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a86268eceb35b5b135de009418c6ff196bd633fa",
+  "prompts": {},
+  "sessions": {
+    "s_600da0793cc28b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4af32820-67ac-4391-b2e4-2f13cc5383ec",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Rohit Nair <6954311+rnair98@users.noreply.github.com>"
+    }
+  }
+}
