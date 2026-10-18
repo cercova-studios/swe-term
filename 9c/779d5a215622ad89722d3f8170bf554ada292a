@@ -1,0 +1,26 @@
+docs/core/HARNESS_VERDICTS.md
+  s_600da0793cc28b::t_44ca055f366bc6 11-12,14-59,61-69
+  s_600da0793cc28b::t_779b8982e97f09 13,60
+  s_600da0793cc28b::t_66831cdcd6e21b 82,94,145-149
+docs/core/FRAMEWORKS.md
+  s_600da0793cc28b::t_66831cdcd6e21b 8
+  s_600da0793cc28b::t_847e5a3dd13caf 24
+docs/reports/research-and-experiments-summary.md
+  s_600da0793cc28b::t_1abcee60b379af 556
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9c779d5a215622ad89722d3f8170bf554ada292a",
+  "prompts": {},
+  "sessions": {
+    "s_600da0793cc28b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4af32820-67ac-4391-b2e4-2f13cc5383ec",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Rohit Nair <6954311+rnair98@users.noreply.github.com>"
+    }
+  }
+}
