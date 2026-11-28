@@ -51,9 +51,22 @@ just fmt
 just drift       # compare against the versioned architecture baseline
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for delivery, work items and research records.
-[Documentation](docs/README.md) routes current interfaces and operating contracts;
-[experiments/README.md](experiments/README.md) defines the experiment workflow.
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): layers, domain contracts, invariants and
+  extension points, marked `Implemented` or `Target`.
+- [CONTRIBUTING.md](CONTRIBUTING.md): setup, checks, Jujutsu and PR delivery,
+  work items and research records.
+- [Mechanism ledger](docs/core/MECHANISM_LEDGER.md): mechanism classification,
+  shipping conditions and evidence requirements.
+- [experiments/README.md](experiments/README.md): specification,
+  preregistration, isolation and evidence promotion.
+- [Distiller](extensions/distiller/README.md): article extraction and ebook conversion.
+
+Specs, plans and task lists are artifacts on
+[GitHub issues](https://github.com/cercova-studios/swe-term/issues). Rationale,
+research, framework comparisons and the research summary are in the
+[project wiki](https://github.com/cercova-studios/swe-term/wiki).
 
 ## License
 

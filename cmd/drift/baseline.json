@@ -1,0 +1,10 @@
+{
+  "recorded_at": "2026-11-28T18:26:48Z",
+  "signals": {
+    "debt_markers": 0,
+    "direct_dependencies": 10,
+    "internal_exported_decls": 186,
+    "max_package_fan_in": 5,
+    "test_to_source_line_ratio": 0.645
+  }
+}

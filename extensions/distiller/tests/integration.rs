@@ -105,11 +105,11 @@ fn retains_table_columns_links_and_complex_cell_structure() {
 #[test]
 fn article_journey_retains_every_source_code_block_and_math_expression() {
     use scraper::{Html, Selector};
-    let html = include_str!("fixtures/vectorized-clz-and-ctz.html");
+    let html = include_str!("fixtures/authored-highlighted-math-article.html");
     let source = Html::parse_document(html);
     let result = parse_html(
         html,
-        Some("https://purplesyringa.moe/blog/vectorized-clz-and-ctz/"),
+        Some("https://example.com/blog/counting-zero-bits/"),
         DistillerOptions::default(),
     );
     let md = result.content_markdown.unwrap();
@@ -164,10 +164,10 @@ fn extracts_basic_article_markdown() {
 
 #[test]
 fn fixture_smoke_produces_non_empty_output() {
-    let html = include_str!("../tests/fixtures/general--cp4space-jordan-algebra.html");
+    let html = include_str!("fixtures/authored-wordpress-post.html");
     let result = parse_html(
         html,
-        Some("https://cp4space.hatsya.com/example"),
+        Some("https://example.com/notes/article-extraction/"),
         DistillerOptions::default(),
     );
 

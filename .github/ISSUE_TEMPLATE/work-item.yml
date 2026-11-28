@@ -1,0 +1,17 @@
+name: Work item
+description: A feature, fix, refactor, experiment or migration. Its spec, plan and tasks live as issue artifacts.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep this body to one or two sentences. After creating the issue, attach the
+        details as issue artifacts named `spec.md`, `plan.md` and `task.md`, for example
+        `gh issue artifact create <issue> spec.md`. See the
+        [swe-term-work-items skill](https://github.com/cercova-studios/swe-term/blob/dev/.agents/skills/swe-term-work-items/SKILL.md).
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What should be true when this work is done, and why it matters.
+    validations:
+      required: true
