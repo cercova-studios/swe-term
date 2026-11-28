@@ -261,7 +261,8 @@ may refine their representation without weakening Sections 6 or 10.
   the first such adapter (target; not yet implemented): a code property graph
   engine producing a materialized context packet per PR, out-of-process
   behind `internal/analyzer/cpg`. Evidence for its design is preregistered
-  `benchmark` experiments curated under `experiments/evidence/fleet-cpg-*`;
+  `benchmark` experiments, each with its evidence and reproduction steps on its
+  [`[Experiment] fleet-cpg-*` issue](https://github.com/cercova-studios/swe-term/issues?q=label%3Aexperiment+fleet-cpg);
   the implementation plan is
   [Fleet CPG engine implementation (#41)](https://github.com/cercova-studios/swe-term/issues/41).
   An adapter of this kind must refuse to merge a diff overlay against a base
