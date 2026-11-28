@@ -201,10 +201,23 @@ may refine their representation without weakening Sections 6 or 10.
   uniquely located linked callouts on fresh and cached plans. A bounded typography
   heuristic closes em dashes within aligned adjacent lines; explicit spacing and
   ambiguous page/column boundaries remain unchanged. The receipt hashes the effective
-  normalized plan and rendered HTML for comparison. Draft and source-review passes
-  start with low reasoning and treat candidates as user data.
+  normalized plan and rendered HTML for comparison. Ordinary drafts and source review
+  start with low reasoning and treat candidates as user data. Dense word-level
+  pages can use geometry-bound source-line runs and batch-specific selectable-ID
+  schemas, then expand to original IDs before validation. A missing run is
+  restored only when every omission is the unique next same-column line of a
+  hyphenated selected run. Owned packets with runs use
+  no reasoning for the initial draft, low for source review and none on retries; separate source
+  review and the output budget remain.
+  A dense two-page packet that exhausts validation retries can recover with one
+  complete owned page; accepted caches replay before repeating model work. All
+  validation and source-review gates remain. Cross-page note linking still requires
+  both endpoints inside the owned packet. A heading made only of furniture-eligible
+  page folios is omitted and does not clear the surrounding prose continuation.
   Malformed replies are not replayed.
-  Draft retries can retain a typed source-ID candidate for focused correction.
+  Draft and review retries can repair their latest typed source-ID candidate with
+  bounded block-range edits; the assembled plan still passes full validation.
+  The initial independent source review requests a complete plan.
   Every rejected-response retry disables reasoning within the existing attempt cap.
   Native regions are rendered before model calls. Opaque source anchors protect
   glyph/image/graphic membership; the model chooses semantic roles and reading order.

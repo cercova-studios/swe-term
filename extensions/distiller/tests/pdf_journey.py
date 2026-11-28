@@ -124,9 +124,9 @@ def main():
         assert 'Conversion notes' not in rendered
         assert model.calls == 4 and model.reviews == 2, (model.calls, model.reviews)
         cache = next((root/'reconstruction-cache').glob('*/receipt.json')).parent
-        assert json.loads((cache/'receipt.json').read_text())['review'] == 'source-review/v12'
+        assert json.loads((cache/'receipt.json').read_text())['review'] == 'source-review/v13'
         assert json.loads((cache/'receipt.json').read_text())['reasoning'] == {
-            'draft':'low', 'review':'low', 'retry':'none'}
+            'draft':'low', 'source_line_draft':'none', 'review':'low', 'retry':'none'}
         receipt = json.loads((cache/'receipt.json').read_text())
         assert receipt['plan_sha256'] == hashlib.sha256((cache/'reconstructed.json').read_bytes()).hexdigest()
         assert receipt['html_sha256'] == hashlib.sha256((cache/'reconstructed.html').read_bytes()).hexdigest()

@@ -206,6 +206,9 @@ separator; a later alphabetic segment can still be dehyphenated. Rare wrapped
 alphanumeric words may retain a line hyphen.
 Native bold and italic ranges survive in the text. Measured blank gaps can split
 merged paragraphs; normal leading reconnects only unfinished, aligned prose.
+Fraction and disconnected-math grouping require math-font evidence or compact
+ordinary-font terms. Long ordinary-font textual fractions can remain separate
+source passages and need source inspection.
 Isolated heading styles and contiguous numbered lists provide narrow role repairs.
 The model selects printed heading positions; notes move to a separate
 end section with links when associated. Source-page anchors stay invisible; conversion diagnostics are retained outside
@@ -215,6 +218,16 @@ Source packets have a 256 KiB JSON cap. Oversized page pairs split into single
 pages, with optional neighboring context reduced as needed. Owned source text
 is never truncated. A single-page packet that still exceeds the cap fails.
 Prompt, schema, candidate and image data are outside that cap.
+
+Word-granular PDFs can use source-bound line groups to reduce model decisions.
+Grouping requires matching baselines and uniform font styles, bounded word gaps,
+and no intervening scripts, math or native passages. Rust expands every selected
+group back to the original source IDs before validation. Column reading order
+still requires source review. Dense-page group policy participates in cache identity.
+Owned packets containing these groups use batch-specific ID enums, no initial
+draft reasoning and low initial source-review reasoning. Ordinary packets retain
+low initial reasoning in both passes.
+The separate source review and Rust ownership checks remain mandatory.
 
 Each owned-page batch requires a draft followed by a separate source review, using
 the same model and original page evidence. Review checks word/compound joins,
@@ -238,7 +251,7 @@ A typography heuristic also closes em dashes between aligned adjacent source lin
 within a run. It preserves explicit whitespace and preformatted content, and leaves
 page/column ambiguity to review. It assumes symmetric dash spacing; inspect the result.
 
-Draft and separate source-review passes start with low reasoning.
+Ordinary drafts and separate source-review passes start with low reasoning.
 Every rejected-response retry disables reasoning while keeping the same schema and
 validation. Native code protects detected mathematical passages, tables and vector
 figures before either model pass. Each fixed region has one opaque source anchor;
@@ -249,8 +262,11 @@ Each attempt records the requested effort. Requests use a 32768-token output bud
 a 300-second timeout and a 2 MiB response cap. Each pass allows at most
 three validation attempts, including incomplete responses. Both passes enforce
 the same source ownership and rendering checks; a valid draft alone is never
-published. Candidates are supplied as user data; draft retries retain only typed
-source-ID candidates, never malformed prose or truncated replies. The review adds
+published. Candidates are supplied as user data; retries retain typed source-ID
+candidates, never malformed prose or truncated replies. Typed rejections use
+bounded block edits, with unchanged full validation after assembly. Review retries
+target the latest rejected review candidate. An explicit rerun resumes only a
+full-plan draft envelope; unaccepted block-edit progress is not replayed. The review adds
 at least one model request per uncached page pair,
 increasing cost and latency. Exhausted attempts fail
 without publishing output. OpenRouter prioritizes endpoint throughput; endpoint
@@ -260,7 +276,7 @@ Reviewed page pairs are cached and revalidated on resume under `~/.cache/distill
 reconstructed HTML, source hashes and warnings remain there for inspection. Cache
 corruption is an error. Draft and review responses/usage have separate artifact names;
 the review prompt and schema participate in cache identity, so old unreviewed
-entries are not reused. The receipt records `review: source-review/v12`.
+entries are not reused. The receipt records `review: source-review/v13`.
 It hashes `reconstructed.json`, the effective normalized plan, and the rendered HTML.
 The `save2kindle` wrapper allows up to four hours for book
 conversion and keeps delivery bounded separately.

@@ -12,6 +12,7 @@ from zipfile import ZipFile, ZIP_STORED
 
 NS = {"h": "http://www.w3.org/1999/xhtml", "m": "http://www.w3.org/1998/Math/MathML", "o": "http://www.idpf.org/2007/opf", "dc": "http://purl.org/dc/elements/1.1/", "c": "urn:oasis:names:tc:opendocument:xmlns:container"}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC")
+TRANSPARENT_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgYGD4D8QMAAUEAQCwBUiSAAAAAElFTkSuQmCC")
 
 
 def inspect(path):
@@ -57,6 +58,7 @@ def main():
         assets = root / "article"
         assets.mkdir()
         (assets / "figure.png").write_bytes(PNG)
+        (assets / "transparent.png").write_bytes(TRANSPARENT_PNG)
         (assets / "figure.webp").write_bytes(base64.b64decode("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA="))
         source = assets / "article.html"
         destination = root / "article.epub"
@@ -71,6 +73,7 @@ def main():
         <p><a href="#figure-target">See figure</a> <a href="#table-target">See table</a>
         <a href="mailto:">author@example.test</a></p>
         <figure><img src="figure.webp" alt="A WebP pixel"><figcaption>A converted WebP figure</figcaption></figure>
+        <figure><img src="transparent.png" alt="Black ink on transparency"><figcaption>A transparent diagram</figcaption></figure>
         <p><math><mfrac><mi>x</mi><mn>2</mn></mfrac></math></p>
         <table id="table-target"><tr><th colspan="2">Spanning header</th></tr><tr><td rowspan="2">left</td><td>right</td></tr><tr><td>bottom</td></tr></table>
         <table class="empty-layout"><tr id="empty-row"><td id="empty-cell"> </td></tr></table>
@@ -94,6 +97,7 @@ def main():
         missing_cover = root/'mandatory-cover.epub'
         for inputs in ([str(source)], ['--stdin', '--base-url', 'https://example.test/blog/']):
             inline_html = html.replace('figure.png', 'data:image/png;base64,'+base64.b64encode(PNG).decode()).replace('figure.webp', 'data:image/png;base64,'+base64.b64encode(PNG).decode())
+            inline_html = inline_html.replace('transparent.png', 'data:image/png;base64,'+base64.b64encode(TRANSPARENT_PNG).decode())
             result = subprocess.run([str(binary), *inputs, '--mode', 'epub', '-o', str(missing_cover)], input=inline_html if inputs[0] == '--stdin' else None, env=offline, capture_output=True, text=True, timeout=45)
             assert result.returncode != 0 and 'MODEL_API_KEY' in result.stderr and not missing_cover.exists(), result.stderr
         assert not list((root/'empty-cover-cache').iterdir()), 'No paid reservation without credentials'
@@ -118,7 +122,8 @@ def main():
         assert "A retained caption" in rendered
         assert 'href="mailto:"' not in rendered and 'author@example.test' in rendered
         assert any(data == PNG for name, data in files.items() if "/media/" in name)
-        assert sum(len(d.findall('.//h:img',NS)) for d in documents.values()) == 5
+        assert any(data == TRANSPARENT_PNG for name, data in files.items() if '/media/' in name),'Transparent source image was re-encoded'
+        assert sum(len(d.findall('.//h:img',NS)) for d in documents.values()) == 6
         tables={c:t for d in documents.values() for t in d.findall('.//h:table',NS) for c in t.get('class','').split()}
         assert 'empty-layout' not in tables and 'image-layout' in tables and 'ltx_eqn_table' in tables
         assert tables['ltx_eqn_table'].get('role')=='presentation','Equation alignment is exposed as a data table'
@@ -146,6 +151,8 @@ def main():
         assert all("font-family: serif" in ET.tostring(doc, encoding="unicode") for doc in documents.values())
         for doc in documents.values():
             styles='\n'.join(''.join(n.itertext()) for n in doc.findall('.//h:style',NS))
+            image_rule=styles.split('img {',1)[1].split('}',1)[0]
+            assert 'background-color: #fff;' in image_rule,'Transparent black diagrams disappear on dark reader backgrounds'
             equation_rule=styles.split('table.ltx_eqn_table {',1)[1].split('}',1)[0]
             assert 'border: 0;' in equation_rule,'Equation tables inherited Pandoc borders'
             assert 'table.ltx_eqn_table tbody { border: 0; }' in styles,'Equation row groups inherited Pandoc borders'

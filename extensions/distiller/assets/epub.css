@@ -11,7 +11,7 @@ blockquote { margin: 1.2em 1em; padding-left: 1em; border-left: 0.15em solid; }
 pre, code { font-family: monospace; font-size: 0.85em; }
 pre { white-space: pre-wrap; padding: 0.8em; border: 0.05em solid; }
 pre code { font-size: 1em; }
-img { max-width: 100%; height: auto; }
+img { max-width: 100%; height: auto; background-color: #fff; }
 figure { margin: 1.2em 0; }
 figcaption { font-size: 0.9em; font-style: italic; }
 table { display: table; width: 100%; table-layout: auto; border-collapse: collapse; margin: 1.2em 0; font-size: 0.8em; line-height: 1.3; }
