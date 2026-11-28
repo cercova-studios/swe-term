@@ -9,9 +9,9 @@ Use the [swe-term-experiments skill](../.agents/skills/swe-term-experiments/SKIL
 to preregister a study, publish reviewed evidence, or tear down a run.
 
 The research portfolio lives in
-[`docs/plans/2026-08-27-harness-hypothesis-experiments.md`](../docs/plans/2026-08-27-harness-hypothesis-experiments.md).
+[Harness hypothesis experiment portfolio (#38)](https://github.com/cercova-studios/swe-term/issues/38).
 The infrastructure design lives in
-[`docs/plans/2026-08-29-experiment-infrastructure-design.md`](../docs/plans/2026-08-29-experiment-infrastructure-design.md).
+[Constrained experiment infrastructure and execution runner (#39)](https://github.com/cercova-studios/swe-term/issues/39).
 Paper-backed hypotheses enter through the discovery and research-taste contract
 in [`docs/research/papers/README.md`](../docs/research/papers/README.md).
 

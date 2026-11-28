@@ -5,7 +5,7 @@
 // These are the repository's first architecture sensors. Before them,
 // ARCHITECTURE.md's boundaries were feedforward-only — written constraints
 // with nothing checking whether they survived contact with the code. See
-// docs/plans/2026-09-20-test-quality-and-architectural-fitness-steering.md.
+// https://github.com/cercova-studios/swe-term/issues/42.
 //
 // Rules are hand-authored and cite the contract they enforce. A rule is not a
 // style preference; each one restates a boundary the architecture already
@@ -123,7 +123,7 @@ func rules() []rule {
 		},
 		{
 			Name:     "drift_sensor_is_decoupled_from_what_it_measures",
-			Contract: "docs/plans/2026-09-20-test-quality-and-architectural-fitness-steering.md §4; same reasoning as experiment tooling",
+			Contract: "https://github.com/cercova-studios/swe-term/issues/42 §4; same reasoning as experiment tooling",
 			Subject:  exactly(drift),
 			Forbidden: func(_, dep string) bool {
 				return isInternal(dep) && dep != drift

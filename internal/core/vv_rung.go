@@ -12,7 +12,7 @@ import "fmt"
 // ARCHITECTURE.md §5 gives `Obligation` a "minimum V&V rung" and §10
 // invariant 7 says a model may escalate but never downgrade it. This type is
 // the first concrete definition of that ladder; see
-// docs/plans/2026-09-20-test-quality-and-architectural-fitness-steering.md §4.
+// https://github.com/cercova-studios/swe-term/issues/42 §4.
 type VVRung int
 
 const (

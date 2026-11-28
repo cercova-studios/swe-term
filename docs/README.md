@@ -22,7 +22,8 @@ and [contributor operations](../CONTRIBUTING.md).
 Specifications, plans and task lists live as `spec.md`, `plan.md` and
 `task.md` artifacts on GitHub issues. See the
 [swe-term-work-items skill](../.agents/skills/swe-term-work-items/SKILL.md).
-The archive paths below are being moved to issues and the wiki under
+Plans, the roadmap (#47) and the backlog (#48) have moved to issues. The
+archive paths below are moving to the wiki under
 [#35](https://github.com/cercova-studios/swe-term/issues/35).
 
 ## Designated development archive
@@ -39,15 +40,12 @@ retains accepted architectural constraints and identifies implemented behavior.
 
 | Area | Records |
 | --- | --- |
-| [Plans](plans/) | Implementation designs, experiment plans and the [distiller roadmap](plans/distiller-roadmap.md) |
-| [Core roadmap](core/PLAN.md), [backlog](core/BACKLOG.md) | Development milestones and candidate work |
-| [Go rationale](core/GOLANG_TUI_PLAN.md), [Rust prototype plan](RUST_TUI_PLAN.md) | Extended rationale and earlier implementation designs |
+| [Go rationale](core/GOLANG_TUI_PLAN.md) | Extended rationale |
 | [Framework synthesis](core/FRAMEWORKS.md), [verdicts](core/HARNESS_VERDICTS.md) | Comparative decisions and source-pinned research |
 | [Service design](services/AST_SERVICE_ARCHITECTURE.md) | Sidecar design rationale; current status comes from root architecture |
 | [Paper packets](research/papers/) | Search plans, notes and syntheses; the README/templates remain current workflow contracts |
 | [Research summary](reports/research-and-experiments-summary.md) | Dated findings and validation history; updates remain subject to the research-change gate |
 | [Experiment evidence](../experiments/evidence/), per-spec RESULTS.md files | Historical measurements, provenance and limitations; manifests, receipts and executable spec contracts keep their paths |
-| [Completed grouping pass](TODO.md) | Documentation migration history |
 
 General source-derived research lives in the source-insights library at
 `~/.agents/knowledge/sources/`; local entry IDs are retained where cited.
