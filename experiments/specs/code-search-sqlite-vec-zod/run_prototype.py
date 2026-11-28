@@ -283,7 +283,9 @@ def trial(variant: str) -> int:
 
     shutil.copy2(SPEC / "manifest.json", run_dir / "manifest.resolved.json")
     shutil.copy2(identities_path, run_dir / "identities.json")
-    tmp = Path(tempfile.mkdtemp(prefix=f"{ID}-"))
+    # Canonical path: codesearch reports symlink-resolved paths (macOS /var ->
+    # /private/var), and the evaluator rejects results outside corpus_root.
+    tmp = Path(tempfile.mkdtemp(prefix=f"{ID}-")).resolve()
     event("start", variant=variant, owned_temp_dir=str(tmp))
     outcome, reason = "error", ""
     try:
