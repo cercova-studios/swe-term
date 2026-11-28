@@ -126,6 +126,20 @@ issue. Its specification, plan and task list are issue artifacts named
 the commands and conventions. Reference the issue from the pull request with
 `Closes #<n>`.
 
+## Agent skills and custom agents
+
+Project skills live in `.agents/skills/<name>/SKILL.md`. Codex, OpenCode and
+GitHub Copilot CLI read that directory directly. Claude Code reads it through
+the `.claude/skills` symlink.
+
+Custom agents hold only a persona and point at a skill for the process, such
+as the reviewers that use
+[`swe-term-code-review`](.agents/skills/swe-term-code-review/SKILL.md). Edit the
+source in `.agents/agents/<name>.md`, then run `just agents` to render the
+`.claude/agents/`, `.codex/agents/`, `.opencode/agents/` and `.github/agents/`
+files. Commit the rendered files with the source; `just agents-check` fails
+when they drift.
+
 ## Documentation placement
 
 Keep usage, setup, current interfaces, architecture and operating rules beside

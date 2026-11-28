@@ -115,16 +115,10 @@ Review your own diff for over-engineering before you present it as done. Not
 after the user objects — before.
 
 All agents must run the `ponytail-review` skill against the code just added.
-It is scoped to complexity only — correctness, security, and performance
-belong to a separate review.
-
-Look for, in order:
-- `delete:` dead code, unused flexibility, a constant nothing produces
-- `stdlib:` a hand-rolled thing the standard library already ships
-- `native:` a dependency doing what the platform does
-- `yagni:` an abstraction with one implementation, a flag nobody sets, a
-  parameter every call site passes identically
-- `shrink:` same behaviour, fewer lines
+It is scoped to complexity only. Correctness, security, and performance belong
+to the [`swe-term-code-review`](.agents/skills/swe-term-code-review/SKILL.md)
+skill, which the `code-improvement-scanner` and `ruthless-code-reviewer` agents
+also use.
 
 <rule>
 Apply the findings in the same change that introduced the code. A review that
