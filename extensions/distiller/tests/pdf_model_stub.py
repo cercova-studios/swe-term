@@ -2,6 +2,25 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+from difflib import SequenceMatcher
+
+
+def candidate_blocks(request):
+    candidate=next(m['content'] for m in request['messages'] if isinstance(m.get('content'),str) and m['content'].startswith('Candidate reconstruction (source-ID data'))
+    entries=json.loads(candidate.split(': ',1)[1])['blocks']
+    assert [e['index'] for e in entries]==list(range(len(entries))),'Repair candidate lacks exact block indices'
+    return [e['block'] for e in entries]
+
+
+def plan_response(request, blocks):
+    if request['response_format']['json_schema']['name']!='pdf_block_repair':
+        return json.dumps({'blocks':blocks})
+    prior=candidate_blocks(request)
+    defaults=dict(parts=[],images=[],rows=[],level=0,continues=False,reference=None)
+    desired=[dict(defaults,**block) for block in blocks]
+    token=lambda b:json.dumps(b,sort_keys=True)
+    edits=[dict(start=a,delete=b-a,blocks=desired[c:d]) for tag,a,b,c,d in SequenceMatcher(None,list(map(token,prior)),list(map(token,desired)),autojunk=False).get_opcodes() if tag!='equal']
+    return json.dumps({'edits':edits or [dict(start=0,delete=0,blocks=[])]})
 
 
 def technical_blocks(data, mode):
@@ -81,7 +100,8 @@ class ModelStub:
                              and 'SOURCE_REVIEW' in m['content'] for m in request['messages'])
                 recovery_none = any(isinstance(m.get('content'),str) and m['content'].startswith(
                     ('Previous response rejected:', 'Incomplete model response:')) for m in request['messages'])
-                assert request['reasoning'] == {'effort': 'none' if recovery_none else 'low'}
+                source_lines = any(isinstance(m.get('content'),str) and m['content'].startswith('SOURCE_LINES/') for m in request['messages'])
+                assert request['reasoning'] == {'effort': 'none' if recovery_none or (source_lines and not review) else 'low'}
                 validation_retry = any(m.get('content', '').startswith('Previous response rejected:')
                                        for m in request['messages'] if isinstance(m.get('content'), str))
                 if owner.mode == 'draft_continuation_once' and owner.calls == 2:
@@ -106,6 +126,79 @@ class ModelStub:
                 owner.page_ranges.append((first,last))
                 spans = [s for s in data['spans'] if first <= s['page'] <= last]
                 texts = {s['id']: s['text'] for s in spans}
+                if owner.mode.startswith('patch_'):
+                    blocks=[dict(kind='h' if i==0 else 'p',level=1 if i==0 else 0,parts=[dict(id=s['id'],join='none')]) for i,s in enumerate(spans)]
+                    repairing=request['response_format']['json_schema']['name']=='pdf_block_repair'
+                    expected_repairs={'patch_review':(3,4),'patch_continuation':(2,4)}.get(owner.mode,(2,3))
+                    assert repairing==(owner.calls in expected_repairs),(owner.mode,owner.calls,repairing)
+                    if repairing:
+                        candidate={'blocks':candidate_blocks(request)}
+                        ids=[p['id'] for b in candidate['blocks'] for p in b['parts']]
+                        if owner.mode in ('patch_draft','patch_review') and ((not review and owner.calls==3) or (review and owner.reviews==3)):
+                            assert spans[1]['id'] in ids and spans[2]['id'] not in ids,ids
+                        assert candidate['blocks'][-1]['parts']==blocks[-1]['parts'],'Unrelated block changed during repair'
+                    step=owner.reviews if owner.mode=='patch_review' else owner.calls
+                    active=review if owner.mode=='patch_review' else not review
+                    if active and step==1:blocks.pop(1)
+                    elif active and step==2 and owner.mode in ('patch_draft','patch_review'):blocks.pop(2)
+                    if owner.mode=='patch_continuation' and review and owner.reviews==1:blocks[1]['continues']=True
+                    output=plan_response(request,blocks)
+                    if repairing and owner.mode in ('patch_malformed','patch_length') and owner.calls==2:output='BROKEN_RESPONSE_SENTINEL'
+                    if repairing and owner.mode=='patch_duplicate':
+                        blocks[1]['parts']=blocks[-1]['parts'];output=plan_response(request,blocks)
+                    if repairing and owner.mode=='patch_overlap':output=json.dumps({'edits':[dict(start=0,delete=2,blocks=[]),dict(start=1,delete=1,blocks=[])]})
+                    done=not (repairing and owner.mode=='patch_length' and owner.calls==2)
+                    body=json.dumps({'model':request['model'],'choices':[{'finish_reason':'stop' if done else 'length','message':{'content':output}}]}).encode()
+                    self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+                    return
+                if owner.mode in ('source_lines_draft_fallback','source_lines_review_fallback','source_lines_transport_failure'):
+                    if owner.mode=='source_lines_transport_failure':
+                        self.send_response(503);self.end_headers();return
+                    parts=[dict(id=s['id'],join='space' if i+1<len(spans) or last<len(data['page_sizes']) else 'none') for i,s in enumerate(spans)]
+                    blocks=[dict(kind='p',continues=first>1,parts=parts)]
+                    review=any(isinstance(m.get('content'),str) and 'SOURCE_REVIEW:' in m['content'] for m in request['messages'])
+                    if first==1 and first!=last and (owner.mode=='source_lines_draft_fallback' or review):parts.append(dict(parts[0]))
+                    body=json.dumps({'model':request['model'],'choices':[{'finish_reason':'stop','message':{'content':plan_response(request,blocks)}}]}).encode()
+                    self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+                    return
+                if owner.mode in ('source_lines', 'source_lines_duplicate', 'source_lines_invalid_join', 'source_lines_fix_join_once', 'source_lines_fix_continuation_once', 'structure'):
+                    blocks=[]
+                    if owner.mode.startswith('source_lines'):
+                        assert len(spans) < 100, 'Word-granular source was not compacted'
+                        assert any('worda wordb wordc' in s['text'] for s in spans)
+                        hint=next(h for h in data['column_hints'] if h['page']==first)
+                        assert all(next(s for s in spans if s['id']==id)['x']<300 for id in hint['left_to_right'][0])
+                        assert all(next(s for s in spans if s['id']==id)['x']>300 for id in hint['left_to_right'][1])
+                        assert [s['id'] for s in spans]==hint['left_to_right'][0]+hint['left_to_right'][1]
+                        schema=request['response_format']['json_schema']['schema']
+                        properties=(schema['properties']['edits']['items']['properties']['blocks'] if request['response_format']['json_schema']['name']=='pdf_block_repair' else schema['properties']['blocks'])['items']['properties']
+                        for parts in [properties['parts'],properties['rows']['items']['items']['properties']['parts']]:
+                            assert set(parts['items']['properties']['id']['enum'])==set(texts)
+                            assert set(parts['items']['properties']['join']['enum'])=={'none','space','dehyphen'}
+                        for left in (True,False):
+                            column=sorted([s for s in spans if (s['x']<300)==left],key=lambda s:-s['y'])
+                            blocks.append(dict(kind='p',parts=[dict(id=s['id'],join='none' if s['text'].endswith('test-') or i+1==len(column) else 'space') for i,s in enumerate(column)]))
+                        if owner.mode=='source_lines_duplicate': blocks.append(blocks[0])
+                        failing=next(p for b in blocks for p in b['parts'] if texts[p['id']].endswith('test-'))
+                        if owner.mode=='source_lines_fix_continuation_once':
+                            first=blocks.pop(0);split=first['parts'].index(failing)+1
+                            blocks[0:0]=[dict(kind='p',parts=first['parts'][:split]),dict(kind='p',continues=True,parts=first['parts'][split:])]
+                        repairing=owner.mode in ('source_lines_fix_join_once','source_lines_fix_continuation_once')
+                        if owner.mode=='source_lines_invalid_join' or (repairing and owner.calls==1):failing['join']='space'
+                        if repairing and owner.calls==1:blocks[-1]['parts'].pop()
+                        if repairing and owner.calls==2:
+                            feedback=next(m['content'] for m in request['messages'] if isinstance(m.get('content'),str) and m['content'].startswith('Previous response rejected:'))
+                            assert f"Edit join AFTER selectable ID {failing['id']}" in feedback,feedback
+                            assert 'original source endpoints' in feedback and 'word-ending hyphen' in feedback,feedback
+                            assert 'missing source lines' in feedback,feedback
+                            if owner.mode=='source_lines_fix_continuation_once':assert 'Continuation boundary:' in feedback,feedback
+                    else:
+                        for s in spans:
+                            kind,level=('h',1) if s['text']=='Main Chapter' else ('h',2) if s['text'] in ('A section','A peer section','A narrower topic') else ('h',3) if s['text'] in ('A known topic','Another known topic','3. Third ingredient') else ('li',0) if s['text'].startswith(('1.','2.')) else ('p',0)
+                            blocks.append(dict(kind=kind,level=level,continues=s['text'].startswith('extensive cooperation'),parts=[dict(id=s['id'],join='none')]))
+                    body=json.dumps({'model':request['model'],'choices':[{'finish_reason':'stop','message':{'content':plan_response(request,blocks)}}]}).encode()
+                    self.send_response(200); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+                    return
                 if owner.mode == 'dense' or owner.mode.startswith('repair'):
                     assert len(content[0]['text'].encode()) <= 256*1024
                     blocks=[]; used=set()
@@ -130,10 +223,10 @@ class ModelStub:
                     for s in spans:
                         if s['id'] not in used:
                             blocks.append(dict(kind='visual' if s.get('native_region') else 'p',parts=[dict(id=s['id'],join='none')]))
-                    body=json.dumps({'model':request['model'],'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'blocks':blocks})}}]}).encode()
+                    body=json.dumps({'model':request['model'],'choices':[{'finish_reason':'stop','message':{'content':plan_response(request,blocks)}}]}).encode()
                     self.send_response(200); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
                     return
-                if review:
+                if review and request['response_format']['json_schema']['name']!='pdf_block_repair':
                     candidate = next(m['content'] for m in request['messages']
                                      if isinstance(m.get('content'), str) and 'Candidate reconstruction (source-ID data' in m['content'])
                     key = (owner.mode, first, last, tuple(texts.items()))
@@ -146,7 +239,7 @@ class ModelStub:
                             if owner.mode=='prose_continuation' else [dict(kind='h',level=1,parts=parts[:1]),dict(kind='p',parts=parts[1:3]),dict(kind='p',parts=parts[3:])])
                     else:
                         blocks=technical_blocks(data, owner.mode)
-                    output = json.dumps({'blocks':blocks})
+                    output = plan_response(request,blocks)
                     body = json.dumps({'model':request['model'],'choices':[{'finish_reason':'stop','message':{'content':output}}]}).encode()
                     self.send_response(200)
                     self.send_header('Content-Type','application/json')
@@ -209,7 +302,7 @@ class ModelStub:
                     done = False
                 else:
                     done = True
-                output = json.dumps({'blocks':blocks}) if owner.mode != 'empty' else None
+                output = plan_response(request,blocks) if owner.mode != 'empty' else None
                 if review and (owner.mode == 'review_prose' or (owner.mode in ('review_prose_once', 'review_prose_then_duplicate') and owner.reviews == 1)):
                     output = 'BROKEN_RESPONSE_SENTINEL: Let me analyze the source instead of returning JSON.'
                 if owner.mode in ('draft_prose_once', 'draft_prose_then_missing') and owner.calls == 1:

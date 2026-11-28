@@ -177,6 +177,8 @@ src/
   local regular files must canonicalize beneath the input HTML's parent directory.
   HTTP(S) assets are streamed with a 10-second request timeout, five redirects and
   the same byte caps in URL/file modes. Stdin permits only inline data images.
+  Images have a white CSS backing so transparent black labels remain readable in
+  dark reader themes. Source image bytes and animation frames are unchanged.
   Decoding caps dimensions at 12000 per axis and allocations at 128 MiB; WebP
   becomes lossless PNG. Unsupported media fail explicitly. Dates are normalized
   to ISO dates; unparseable dates are omitted. Paragraph/list-item/figure/table IDs become inline anchors because Pandoc drops
@@ -223,6 +225,47 @@ src/
   Neighboring context can shrink to fit; owned spans remain complete. A page
   that still exceeds the packet cap fails explicitly. The cap excludes prompt,
   schema, candidate and image data. Existing validated pair caches remain reusable.
+  On word-granular pages, certified same-baseline, uniform-style neighbors can
+  become selectable source-line runs. Bounded horizontal gaps and intervening
+  scripts, style changes, mathematics and native regions prevent unsafe grouping.
+  Each selected run expands to its original IDs before ownership, join and
+  rendering checks. Source-line policy and membership bind the dense-page cache;
+  ordinary page caches retain their existing identity. Runs reduce model choices,
+  but do not establish correct reading order between columns.
+  If a two-page packet containing runs exhausts draft or review validation retries,
+  reconstruction retries its first page alone, then advances from that accepted page.
+  Accepted pair caches take precedence; accepted single-page caches replay without
+  repeating the failed pair. Transport and filesystem failures do not trigger splitting.
+  Each recovered page still requires full ownership validation and source review.
+  Cross-page note links require their callout and note in the same owned packet;
+  smaller packets preserve source text but can leave that association unavailable.
+  Native math line growth uses the same bounded gutter detector to avoid consuming
+  a neighboring column. A seed wholly on one side admits only spans wholly on that
+  side; a crossing seed and graphic intersection closure retain spanning content.
+  Hyphen-wrap crop closure uses the same partition. A source-marked, single-word
+  line ending that crosses the cut uses its dominant side when growing line bounds;
+  an exact midpoint tie remains unrestricted. Gutter candidates require clear space
+  between the noncrossing sides, so a crossing folio cannot hide an otherwise valid gap.
+  Clearance uses the maximum font size on those sides; crossing titles do not
+  enlarge the required gap, and smaller notes cannot reduce body-word clearance.
+  Recognized furniture contributes no gutter votes but remains owned source content.
+  Equal side support prefers fewer crossing spans. Fraction support stays in the
+  rule's column and requires math-font evidence or compact ordinary-font terms
+  for every nearby span. The same term rule limits merging disconnected math crops;
+  shared source ink still joins connected structures. Ordinary long textual fractions
+  can remain separate source passages rather than receiving inferred fraction grouping.
+  Gutter detection remains a
+  geometric heuristic; it does not establish equation or paragraph semantics.
+  Dense packets can include a geometry-only gutter hint when at least eight
+  ordinary spans lie on each side and at most one tenth cross the cut. The hint
+  lists each side top-to-bottom; crossing passages remain separate evidence.
+  It neither reorders the source ledger nor determines model block membership.
+  Dense-page schemas enumerate selectable part/image IDs; Rust independently
+  checks selections before expansion. A missing run is restored only when every
+  omission is the unique next same-column line of a hyphenated selected run;
+  any other omission still fails. Repeated centered folios above the narrow
+  page-edge zone require at least three matching page numbers and isolated
+  baselines, including the candidate's own baseline.
   Output assigns span IDs and bounded join operations to paragraphs, headings,
   quotations, list items, notes, tables, captions and figures; it cannot replace prose.
   Tables and explicit captions preserve the prior body continuation target;
@@ -264,6 +307,14 @@ src/
   numerals, joins same-line run-in headings to prose unless bookmarked, and places
   explicitly linked raised callouts after a unique physical predecessor. Ambiguous
   placement remains unchanged. These repairs run identically on fresh and cached plans.
+  An accepted continuation across adjacent pages restores an ordinary word space
+  when both source ends are alphanumeric and share the body size. A heading made
+  only of furniture-eligible page folios is omitted and does not clear that
+  continuation; any other heading remains a barrier. Source hyphens,
+  dashes and scripts retain their existing joins. Heading repair closes skipped
+  ancestry levels; a smaller unbookmarked child additionally requires repeated
+  matching heading-style evidence. Multi-page numbered sequences require two
+  prior list items before repairing a separated heading as the next item.
   An omitted numeric callout is restored only when an explicit note reference,
   its separate printed label and a unique physical body predecessor agree.
   Raw model replies remain unchanged in the evidence cache; repairs are logged.
@@ -277,12 +328,27 @@ src/
   within a run, preserving explicit whitespace, preformatted content and ambiguous
   page/column boundaries. It assumes symmetric dash spacing and requires source inspection.
   Review receives the candidate as user data; malformed replies are never replayed.
-  Draft retries retain only deserialized source-ID candidates for focused correction.
+  Draft and review retries retain their latest deserialized selectable-ID candidate
+  before expansion or normalization. A typed rejection requests at most 64
+  nonoverlapping block-range edits instead of regenerating unchanged blocks.
+  Repair candidates label each original block with its zero-based index.
+  Indices refer to the supplied candidate before any edits; all ranges are checked
+  before applying changes. The assembled candidate has a 2 MiB cap and passes the
+  unchanged full validation pipeline. The initial source review still requests a
+  complete reconstruction. Malformed or truncated repairs retain their baseline.
   An explicit rerun can resume a bounded, complete draft envelope as advisory data.
   The matching model and completion status are checked; typed candidates are
   revalidated against the current source and prior blocks before correction.
   A resumed draft still requires a model correction pass and source review.
-  Draft and separate source-review passes start with low reasoning.
+  Only full-plan draft envelopes resume; later unaccepted block-edit progress is
+  not replayed. Accepted reviewed packets retain normal cache replay.
+  Ordinary draft and separate source-review passes start with low reasoning.
+  Owned packets containing source-line runs use no initial draft reasoning and low
+  initial source-review reasoning, retaining the same output budget and separate review.
+  Ordinary packets retain low initial reasoning in both passes, including mixed documents.
+  Receipts record initial profiles (`draft`, `source_line_draft`, `review`, `retry`)
+  and the source-line group count; per-attempt metadata records actual requested effort.
+  `source-runs.json` retains group membership.
   Every rejected-response retry disables reasoning, with the same validation and
   attempt bounds. Native regions are prepared and rendered before model requests.
   Each opaque anchor owns its hidden glyph/image/graphic membership; the model
@@ -304,7 +370,8 @@ src/
   old unreviewed caches are not reused. Cache hits are revalidated. Draft/review
   responses and usage have separate names. The effective normalized plan is saved
   as `reconstructed.json`; the receipt hashes that plan and the rendered HTML and records
-  `review: source-review/v12`. These artifacts support
+  `review: source-review/v13`. Repair instructions and the canonical block schema
+  bind the cache identity. These artifacts support
   inspection and resume. Corrupt cache fails explicitly. `OPENROUTER_API_KEY` is
   injected only at runtime; test endpoints permit HTTP only on loopback.
   Nested Forms are traversed; rotated/skewed/stretched Forms, rotated/mirrored/skewed

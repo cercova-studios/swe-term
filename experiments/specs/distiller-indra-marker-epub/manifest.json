@@ -49,11 +49,11 @@
     "provider": "OpenRouter and local ONNX/PyTorch",
     "id": "deepseek/deepseek-v4.1-flash; indra-ocr0.3.2/v3.1.1; marker-pdf2.0.0/default-fast-local",
     "parameters": {
-      "distiller": "cold reconstruction cache per repetition; adaptive owned-page source packets; low reasoning draft/source-review and bounded join-only compound review",
+      "distiller": "cold reconstruction cache per repetition; source-review/v13 full draft and separate full source review, then BLOCK_REPAIR/v2 bounded edits against explicitly indexed latest raw candidate; SOURCE_LINES/v11 certified source-line runs and selectable-ID enums; owned source-line packets start draft with no reasoning and source review with low, ordinary packets start both with low, all rejected/truncated retries use none; unchanged token/attempt/input/time limits; side-specific noncrossing maximum-font gutter clearance, furniture excluded only from gutter evidence, primary side support retained and crossing count only a tie-break; source-marked hyphen overhang closure; per-span math/compact-term support within the rule column for fraction inference and disconnected crop merging; bounded singleton recovery; unchanged complete original-ID, pair-aware join, source-role and rendering validation",
       "indra": "auto, math enabled, cores4; package-default text reading order",
       "marker": "fast mode recommended for CPU/MPS; no optional remote LLM"
     },
-    "prompt_digest": "sha256:4b5d171f5c7ef3fc94d32cd8f52fd1a1d8ca829326d289b8370c8c02d1435bd3",
+    "prompt_digest": "sha256:e6999ef0cbf4b66cfc39666388014394188eb5e54d97b853730aa6fa47d1c16b",
     "tool_schema_digest": "sha256:761c0f99dd35ad288510698b9c684d5f103f42db07329a802b418ee366d25e7d"
   },
   "variants": [
