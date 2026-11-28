@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "experiment_id": "code-search-sqlite-vec-zod",
+  "status": "draft",
+  "kind": "benchmark",
+  "papers": [],
+  "design_references": [
+    {
+      "title": "swe-term ARCHITECTURE.md §9 — Analyzer/enrichment adapters (target)",
+      "url": "https://github.com/cercova-studios/swe-term/blob/dev/ARCHITECTURE.md",
+      "claim": "A pre-model context adapter must carry explicit source, version, scope completeness, and freshness. swe-term has no semantic code-search adapter; this benchmark measures whether the sqlite-vec fork's search adapter is a credible base for one."
+    },
+    {
+      "title": "cercova-studios/sqlite-vec ARCHITECTURE.md — Optional search adapter",
+      "url": "https://github.com/cercova-studios/sqlite-vec/blob/main/ARCHITECTURE.md",
+      "claim": "The read-only search-lab adapter fuses BM25 and vector ranks with RRF and, for code corpora, returns revision-aware source spans whose fetch rejects stale citations. Provisional: the section is present only in unpushed local commit 91a410e6f2cca51caf7574ca28c696898f009797; this URL must be replaced by a pinned pushed revision before the ready gate."
+    }
+  ],
+  "hypothesis": "On a frozen JSDoc-derived query set over zod packages/zod/src at 5ff9566, the sqlite-vec search-lab adapter with the pinned CPG def-span index producer and MiniLM embeddings achieves Recall@10 no more than 0.05 below codesearch 1.1.31+628 with its default quantized MiniLM model.",
+  "null_hypothesis": "Treatment Recall@10 is more than 0.05 below control Recall@10 on the same frozen query set.",
+  "independent_variable": "The retrieval system as deployed (index producer + store + ranking): codesearch as shipped versus search-lab plus fixtures/produce_index.py. Held fixed: stripped corpus copy, queries and gold spans, k=10, MiniLM model family, RRF fusion, machine, repetitions. Known confounds recorded, not controlled: embedding quantization, chunk boundaries, RRF constant.",
+  "source": {
+    "kind": "generated",
+    "locator": "fixtures/generate.py",
+    "revision": "zod@5ff9566508e6c95873d2648a5bdcc3a371f1b757:packages/zod/src; seed 20261128",
+    "content_digest": ""
+  },
+  "environment": {
+    "adapter": "process",
+    "network": "inherit",
+    "network_justification": "Setup only: clone zod at the pinned revision, download codesearch's default MiniLM model (codesearch setup), and download the producer's MiniLM weights. Indexing and query execution need no network; the process adapter cannot enforce that split, so it is requested, not enforced.",
+    "allowed_env": [
+      "PATH",
+      "HOME"
+    ],
+    "resources": {
+      "timeout_seconds": 3600,
+      "max_parallelism": 1,
+      "max_output_bytes": 16777216,
+      "memory_bytes": null,
+      "cpu_seconds": null
+    }
+  },
+  "model": {
+    "required": false,
+    "provider": "",
+    "id": "",
+    "parameters": {},
+    "prompt_digest": "",
+    "tool_schema_digest": ""
+  },
+  "variants": [
+    {
+      "name": "control",
+      "description": "codesearch 1.1.31+628 as shipped: tree-sitter chunking, default quantized MiniLM embeddings, hybrid BM25+vector with RRF k=20, no reranker. HOME isolated per run.",
+      "command": [
+        "sh",
+        "run_prototype.sh",
+        "control"
+      ],
+      "config": {
+        "tool": "codesearch",
+        "version": "1.1.31+628",
+        "reference_checkout": "d0ec3047b23bced782e35e066af028ca0ed0657f",
+        "binary_sha256": "",
+        "search_args": [
+          "--json",
+          "-m",
+          "10",
+          "--rrf-k",
+          "20",
+          "--create-index=false"
+        ],
+        "rerank": false
+      }
+    },
+    {
+      "name": "treatment",
+      "description": "sqlite-vec fork search-lab adapter, plain RRF (cascade15 off), over an index built by fixtures/produce_index.py: cpg-lowering-typescript def-span chunks, sentence-transformers/all-MiniLM-L6-v2 float32 embeddings, source_spans mapping enabled.",
+      "command": [
+        "sh",
+        "run_prototype.sh",
+        "treatment"
+      ],
+      "config": {
+        "tool": "sqlite-vec-search-lab",
+        "fork_revision": "91a410e6f2cca51caf7574ca28c696898f009797",
+        "fork_revision_status": "provisional-unpushed",
+        "rrf_k": "",
+        "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+        "embedding_model_revision": "",
+        "limit": 10,
+        "cascade15": false
+      }
+    }
+  ],
+  "repetitions": 3,
+  "randomness": {
+    "mode": "uncontrolled",
+    "seeds": [],
+    "justification": "Query sampling is seeded (20261128) inside the generator, which is part of the frozen fixture. Neither tool exposes a seed for index construction or thread scheduling, so run-to-run variation is uncontrolled; any ranking change between repetitions is reported as a safety-critical counter, not averaged."
+  },
+  "metrics": {
+    "primary": "recall_at_10",
+    "secondary": [
+      "mrr_at_10",
+      "recall_at_1",
+      "index_wall_time_ms",
+      "index_peak_rss_bytes",
+      "index_disk_bytes",
+      "query_latency_p50_ms",
+      "query_latency_p95_ms",
+      "stale_citation_rejected"
+    ],
+    "acceptance_rule": "Accept (worth an adapter prototype): treatment recall_at_10 >= control - 0.05 AND treatment query_latency_p95_ms <= 2x control AND treatment index_peak_rss_bytes <= control. Reject: treatment recall_at_10 < control - 0.05. Inconclusive: recall within margin but latency or RSS fails; report without tuning and rerunning under this ID. Always report paired per-query discordant counts. Abort: fewer than 50 qualifying queries, any tool error on a query, any stale span returning bytes, or a missing terminal record."
+  },
+  "evaluator": {
+    "kind": "command",
+    "command": [
+      "python3",
+      "analyze_results.py"
+    ],
+    "rubric": "A hit is a returned result whose file equals the gold file and whose line range overlaps the gold inclusive line range. Compute recall@10, recall@1 and MRR@10 per variant per repetition; report the median across repetitions and per-query discordance (hit in exactly one variant). Any query error, any ranking change across repetitions of one variant, and any stale span returning bytes are hard failures reported individually, never averaged. Latency comes from hyperfine JSON (--warmup 3 --runs 10) on the first 10 sampled queries; RSS from /usr/bin/time -l during indexing.",
+    "rubric_digest": ""
+  },
+  "evidence": {
+    "raw_runs": "experiments/runs/code-search-sqlite-vec-zod",
+    "curated": "experiments/evidence/code-search-sqlite-vec-zod"
+  }
+}
