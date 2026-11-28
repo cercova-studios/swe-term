@@ -170,11 +170,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s passes the %s gate\n", args[1], gate)
 		return 0
 	case "digest":
-		if len(args) != 2 {
-			fmt.Fprintln(stderr, "usage: experimentctl digest <experiment-id>")
+		if len(args) != 2 && len(args) != 3 {
+			fmt.Fprintln(stderr, "usage: experimentctl digest <experiment-id> [generated-output-dir]")
 			return 2
 		}
-		digest, err := digestExperimentSource(root, args[1])
+		generated := ""
+		if len(args) == 3 {
+			generated = args[2]
+		}
+		digest, err := digestExperimentSource(root, args[1], generated)
 		if err != nil {
 			fmt.Fprintf(stderr, "experimentctl digest: %v\n", err)
 			return 1
@@ -374,8 +378,13 @@ func validateExperiment(root, id string, ready bool) []string {
 	} else {
 		errs = append(errs, presence...)
 	}
+	if ready && m.Source.Kind == "generated" {
+		if _, err := generatorPath(root, id, m); err != nil {
+			errs = append(errs, "source generator: "+err.Error())
+		}
+	}
 	if ready && m.Source.Kind == "directory" && digestPattern.MatchString(m.Source.ContentDigest) {
-		digest, digestErr := digestExperimentSource(root, id)
+		digest, digestErr := digestExperimentSource(root, id, "")
 		if digestErr != nil {
 			errs = append(errs, "source digest: "+digestErr.Error())
 		} else if digest != m.Source.ContentDigest {
@@ -386,7 +395,11 @@ func validateExperiment(root, id string, ready bool) []string {
 	return errs
 }
 
-func digestExperimentSource(root, id string) (string, error) {
+// digestExperimentSource digests a directory source's fixtures, or for a
+// generated source the output tree its generator wrote to generatedDir. The
+// ready gate cannot rerun a generator, so a generated digest is verified by
+// the runner, which regenerates and compares before every run.
+func digestExperimentSource(root, id, generatedDir string) (string, error) {
 	if !experimentIDPattern.MatchString(id) {
 		return "", fmt.Errorf("invalid experiment id %q", id)
 	}
@@ -394,6 +407,18 @@ func digestExperimentSource(root, id string) (string, error) {
 	m, err := decodeManifest(manifestPath)
 	if err != nil {
 		return "", err
+	}
+	if m.Source.Kind == "generated" {
+		if generatedDir == "" {
+			return "", errors.New("a generated source needs the generator's output directory: experimentctl digest <id> <dir>")
+		}
+		if _, err := generatorPath(root, id, m); err != nil {
+			return "", err
+		}
+		return digestDirectory(generatedDir)
+	}
+	if generatedDir != "" {
+		return "", fmt.Errorf("source.kind %q does not take an output directory", m.Source.Kind)
 	}
 	if m.Source.Kind != "directory" {
 		return "", fmt.Errorf("source.kind %q does not use the directory digest adapter", m.Source.Kind)
@@ -407,6 +432,27 @@ func digestExperimentSource(root, id string) (string, error) {
 		return "", errors.New("source.locator escapes the experiment specification")
 	}
 	return digestDirectory(sourcePath)
+}
+
+// generatorPath resolves a generated source's locator to a regular file
+// inside the experiment specification.
+func generatorPath(root, id string, m manifest) (string, error) {
+	if !isSafeRelativePath(m.Source.Locator) {
+		return "", errors.New("source.locator must be a safe path relative to the experiment specification")
+	}
+	specificationRoot := filepath.Join(root, "experiments", "specs", id)
+	path := filepath.Join(specificationRoot, filepath.Clean(m.Source.Locator))
+	if !pathWithin(specificationRoot, path) {
+		return "", errors.New("source.locator escapes the experiment specification")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("generator %s: %w", m.Source.Locator, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("generator %s is not a regular file", m.Source.Locator)
+	}
+	return path, nil
 }
 
 func decodeManifest(path string) (manifest, error) {

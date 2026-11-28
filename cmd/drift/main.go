@@ -213,6 +213,13 @@ func walkGo(root string) (sourceLines, testLines, exported, markers int, err err
 			if name := entry.Name(); name == "Glean" || name == ".git" || name == "node_modules" {
 				return filepath.SkipDir
 			}
+			// A nested repository (a reference checkout, an experiment's
+			// cloned dependency) is someone else's code.
+			if path != root {
+				if _, statErr := os.Stat(filepath.Join(path, ".git")); statErr == nil {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") {

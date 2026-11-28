@@ -152,6 +152,14 @@ the digest. Symlinks and non-regular files fail closed, including a source root
 that is itself a symlink, so a fixture cannot escape its declared tree.
 `experiment-ready` recomputes this digest for `directory` sources.
 
+A `generated` source's digest is the same directory digest taken over the
+generator's output: run the generator into a new directory, then
+`just experiment-digest <id> <output-dir>`. The ready gate cannot rerun a
+generator; it checks that `source.locator` names a regular file inside the
+specification. The experiment's runner must regenerate into a fresh directory
+and abort before any trial when that output's digest differs from
+`source.content_digest`.
+
 ## Isolation rules
 
 The experiment contract is VCS-neutral. `source.kind` chooses how input is

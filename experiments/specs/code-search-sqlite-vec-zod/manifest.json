@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
   "experiment_id": "code-search-sqlite-vec-zod",
-  "status": "draft",
+  "status": "preregistered",
   "kind": "benchmark",
   "papers": [],
   "design_references": [
     {
-      "title": "swe-term ARCHITECTURE.md §9 — Analyzer/enrichment adapters (target)",
+      "title": "swe-term ARCHITECTURE.md \u00a79 \u2014 Analyzer/enrichment adapters (target)",
       "url": "https://github.com/cercova-studios/swe-term/blob/dev/ARCHITECTURE.md",
       "claim": "A pre-model context adapter must carry explicit source, version, scope completeness, and freshness. swe-term has no semantic code-search adapter; this benchmark measures whether the sqlite-vec fork's search adapter is a credible base for one."
     },
     {
-      "title": "cercova-studios/sqlite-vec ARCHITECTURE.md — Optional search adapter",
-      "url": "https://github.com/cercova-studios/sqlite-vec/blob/main/ARCHITECTURE.md",
-      "claim": "The read-only search-lab adapter fuses BM25 and vector ranks with RRF and, for code corpora, returns revision-aware source spans whose fetch rejects stale citations. Provisional: the section is present only in unpushed local commit 91a410e6f2cca51caf7574ca28c696898f009797; this URL must be replaced by a pinned pushed revision before the ready gate."
+      "title": "cercova-studios/sqlite-vec ARCHITECTURE.md \u2014 Optional search adapter",
+      "url": "https://github.com/cercova-studios/sqlite-vec/blob/91a410e6f2cca51caf7574ca28c696898f009797/ARCHITECTURE.md",
+      "claim": "The read-only search-lab adapter fuses BM25 and vector ranks with RRF and, for code corpora, returns revision-aware source spans whose fetch rejects stale citations."
     }
   ],
   "hypothesis": "On a frozen JSDoc-derived query set over zod packages/zod/src at 5ff9566, the sqlite-vec search-lab adapter with the pinned CPG def-span index producer and MiniLM embeddings achieves Recall@10 no more than 0.05 below codesearch 1.1.31+628 with its default quantized MiniLM model.",
@@ -23,12 +23,12 @@
     "kind": "generated",
     "locator": "fixtures/generate.py",
     "revision": "zod@5ff9566508e6c95873d2648a5bdcc3a371f1b757:packages/zod/src; seed 20261128",
-    "content_digest": ""
+    "content_digest": "sha256:dab57efcfc09705804993712840d4141348d9737bbc94bda780f4e39130dde94"
   },
   "environment": {
     "adapter": "process",
     "network": "inherit",
-    "network_justification": "Setup only: clone zod at the pinned revision, download codesearch's default MiniLM model (codesearch setup), and download the producer's MiniLM weights. Indexing and query execution need no network; the process adapter cannot enforce that split, so it is requested, not enforced.",
+    "network_justification": "Setup only (python3 run_prototype.py setup): clone zod and the sqlite-vec fork at their pinned revisions, download the pinned SQLite amalgamation, sync the locked Python environments, download the MiniLM weights and codesearch's default model. Trials run offline from that cache (HF_HUB_OFFLINE=1); the process adapter cannot enforce the split, so it is requested, not enforced.",
     "allowed_env": [
       "PATH",
       "HOME"
@@ -54,15 +54,15 @@
       "name": "control",
       "description": "codesearch 1.1.31+628 as shipped: tree-sitter chunking, default quantized MiniLM embeddings, hybrid BM25+vector with RRF k=20, no reranker. HOME isolated per run.",
       "command": [
-        "sh",
-        "run_prototype.sh",
+        "python3",
+        "run_prototype.py",
         "control"
       ],
       "config": {
         "tool": "codesearch",
         "version": "1.1.31+628",
         "reference_checkout": "d0ec3047b23bced782e35e066af028ca0ed0657f",
-        "binary_sha256": "",
+        "binary_sha256": "sha256:f3a95668ab6ce53d9f7af4e3465c7b94672a422551c646a2e3740cd128020509",
         "search_args": [
           "--json",
           "-m",
@@ -76,21 +76,21 @@
     },
     {
       "name": "treatment",
-      "description": "sqlite-vec fork search-lab adapter, plain RRF (cascade15 off), over an index built by fixtures/produce_index.py: cpg-lowering-typescript def-span chunks, sentence-transformers/all-MiniLM-L6-v2 float32 embeddings, source_spans mapping enabled.",
+      "description": "sqlite-vec fork search-lab adapter at 91a410e6, plain RRF (constant 60, fixed by the adapter; cascade15 off), over an index built by fixtures/produce_index.py: cpg-lowering-typescript def-span chunks (identical spans kept once), sentence-transformers/all-MiniLM-L6-v2 float32 L2-normalized embeddings, source_spans mapping enabled. Query text reaches FTS5 as an OR of quoted word tokens.",
       "command": [
-        "sh",
-        "run_prototype.sh",
+        "python3",
+        "run_prototype.py",
         "treatment"
       ],
       "config": {
         "tool": "sqlite-vec-search-lab",
         "fork_revision": "91a410e6f2cca51caf7574ca28c696898f009797",
-        "fork_revision_status": "provisional-unpushed",
-        "rrf_k": "",
+        "rrf_k": 60,
         "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
-        "embedding_model_revision": "",
+        "embedding_model_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
         "limit": 10,
-        "cascade15": false
+        "cascade15": false,
+        "candidates": 50
       }
     }
   ],
@@ -118,10 +118,12 @@
     "kind": "command",
     "command": [
       "python3",
-      "analyze_results.py"
+      "analyze_results.py",
+      "{control_run}",
+      "{treatment_run}"
     ],
     "rubric": "A hit is a returned result whose file equals the gold file and whose line range overlaps the gold inclusive line range. Compute recall@10, recall@1 and MRR@10 per variant per repetition; report the median across repetitions and per-query discordance (hit in exactly one variant). Any query error, any ranking change across repetitions of one variant, and any stale span returning bytes are hard failures reported individually, never averaged. Latency comes from hyperfine JSON (--warmup 3 --runs 10) on the first 10 sampled queries; RSS from /usr/bin/time -l during indexing.",
-    "rubric_digest": ""
+    "rubric_digest": "sha256:bcb6a69b06b0749443b088d1b351501d191ceea762a981cb50022919e513584b"
   },
   "evidence": {
     "raw_runs": "experiments/runs/code-search-sqlite-vec-zod",
