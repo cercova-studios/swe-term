@@ -280,6 +280,85 @@ func instantiateTemplate(sourcePath, targetPath, id string) error {
 	return file.Close()
 }
 
+func schemaPresenceErrors(path string) ([]string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var root map[string]any
+	if err := json.Unmarshal(content, &root); err != nil {
+		return nil, err
+	}
+	var errs []string
+	missing := func(obj map[string]any, prefix string, keys ...string) {
+		for _, key := range keys {
+			if _, ok := obj[key]; !ok {
+				if prefix == "" {
+					errs = append(errs, key+" is required")
+					continue
+				}
+				errs = append(errs, prefix+"."+key+" is required")
+			}
+		}
+	}
+	asObject := func(value any) (map[string]any, bool) {
+		obj, ok := value.(map[string]any)
+		return obj, ok
+	}
+	missing(root, "",
+		"schema_version", "experiment_id", "status", "kind", "papers", "design_references",
+		"hypothesis", "null_hypothesis", "independent_variable", "source", "environment",
+		"model", "variants", "repetitions", "randomness", "metrics", "evaluator", "evidence",
+	)
+	if obj, ok := asObject(root["source"]); ok {
+		missing(obj, "source", "kind", "locator", "revision", "content_digest")
+	}
+	if obj, ok := asObject(root["environment"]); ok {
+		missing(obj, "environment", "adapter", "network", "network_justification", "allowed_env", "resources")
+		if resources, ok := asObject(obj["resources"]); ok {
+			missing(resources, "environment.resources", "timeout_seconds", "max_parallelism", "max_output_bytes", "memory_bytes", "cpu_seconds")
+		}
+	}
+	if obj, ok := asObject(root["model"]); ok {
+		missing(obj, "model", "required", "provider", "id", "parameters", "prompt_digest", "tool_schema_digest")
+	}
+	if obj, ok := asObject(root["randomness"]); ok {
+		missing(obj, "randomness", "mode", "seeds", "justification")
+	}
+	if obj, ok := asObject(root["metrics"]); ok {
+		missing(obj, "metrics", "primary", "secondary", "acceptance_rule")
+	}
+	if obj, ok := asObject(root["evaluator"]); ok {
+		missing(obj, "evaluator", "kind", "command", "rubric", "rubric_digest")
+	}
+	if obj, ok := asObject(root["evidence"]); ok {
+		missing(obj, "evidence", "raw_runs", "curated")
+	}
+	for label, key := range map[string]string{"papers": "papers", "design_references": "design_references"} {
+		items, ok := root[key].([]any)
+		if !ok {
+			continue
+		}
+		for i, item := range items {
+			obj, ok := asObject(item)
+			if !ok {
+				continue
+			}
+			missing(obj, fmt.Sprintf("%s[%d]", label, i), "title", "url", "claim")
+		}
+	}
+	if items, ok := root["variants"].([]any); ok {
+		for i, item := range items {
+			obj, ok := asObject(item)
+			if !ok {
+				continue
+			}
+			missing(obj, fmt.Sprintf("variants[%d]", i), "name", "description", "command", "config")
+		}
+	}
+	return errs, nil
+}
+
 func validateExperiment(root, id string, ready bool) []string {
 	if !experimentIDPattern.MatchString(id) {
 		return []string{fmt.Sprintf("invalid experiment id %q", id)}
@@ -290,6 +369,11 @@ func validateExperiment(root, id string, ready bool) []string {
 		return []string{err.Error()}
 	}
 	errs := validateManifest(m, id, ready)
+	if presence, presenceErr := schemaPresenceErrors(path); presenceErr != nil {
+		errs = append(errs, "manifest shape: "+presenceErr.Error())
+	} else {
+		errs = append(errs, presence...)
+	}
 	if ready && m.Source.Kind == "directory" && digestPattern.MatchString(m.Source.ContentDigest) {
 		digest, digestErr := digestExperimentSource(root, id)
 		if digestErr != nil {
@@ -477,6 +561,9 @@ func validateManifest(m manifest, expectedID string, ready bool) []string {
 	add(digestPattern.MatchString(m.Evaluator.RubricDigest), "evaluator.rubric_digest must be a sha256 digest")
 	if contains([]string{"command", "mixed"}, m.Evaluator.Kind) {
 		add(len(m.Evaluator.Command) > 0, "evaluator.command must be set for command and mixed evaluators")
+		for j, arg := range m.Evaluator.Command {
+			add(arg != "", fmt.Sprintf("evaluator.command[%d] must not be empty", j))
+		}
 	}
 
 	sort.Strings(errs)
@@ -537,9 +624,12 @@ func pathWithin(parent, candidate string) bool {
 }
 
 func digestDirectory(root string) (string, error) {
-	info, err := os.Stat(root)
+	info, err := os.Lstat(root)
 	if err != nil {
 		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("fixture symlinks are not supported: %s", root)
 	}
 	if !info.IsDir() {
 		return "", fmt.Errorf("%s is not a directory", root)

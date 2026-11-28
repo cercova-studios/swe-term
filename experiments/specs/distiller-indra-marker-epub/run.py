@@ -24,7 +24,8 @@ def main():
     manifest = json.loads((spec / 'manifest.json').read_text())
     subprocess.run(['just', 'experiment-ready', manifest['experiment_id']], cwd=repo, check=True)
     fixture = json.loads((spec / 'fixtures/source.json').read_text())
-    source = Path(fixture['path'])
+    # The source PDF is not redistributed; point INDRA_SOURCE_PDF at a local copy.
+    source = Path(os.environ[fixture['path_env']])
     assert digest(source) == fixture['sha256'], 'Source changed after preregistration'
     run = repo / manifest['evidence']['raw_runs'] / time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
     run.mkdir(parents=True, exist_ok=False)
@@ -35,7 +36,7 @@ def main():
     venv = Path('/tmp/distiller-pdf-benchmark-venv/bin')
     pandoc = shutil.which('pandoc')
     assert pandoc
-    binary = Path('/Users/rohit/.local/bin/distiller')
+    binary = Path(os.environ.get('DISTILLER_BIN') or shutil.which('distiller') or 'distiller')
     identity = {'manifest_sha256': digest(spec / 'manifest.json'), 'source_sha256': digest(source),
                 'distiller_sha256': digest(binary), 'started_utc': time.strftime('%FT%TZ', time.gmtime()),
                 'packages': subprocess.check_output([str(venv / 'python'), '-m', 'pip', 'freeze'], text=True)
