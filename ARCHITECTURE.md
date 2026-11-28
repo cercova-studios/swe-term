@@ -205,8 +205,13 @@ may refine their representation without weakening Sections 6 or 10.
   start with low reasoning and treat candidates as user data. Dense word-level
   pages can use geometry-bound source-line runs and batch-specific selectable-ID
   schemas, then expand to original IDs before validation. A missing run is
-  restored only when every omission is the unique next same-column line of a
-  hyphenated selected run. Owned packets with runs use
+  restored only when every omission on the owned pages is the unique next
+  same-column line of a hyphenated selected run. A prose block that alternates
+  across the gutter on the same baseline is split into the left column and then
+  the right column when each side is already in order. A scrambled side stays unchanged. Any
+  other join across a detected gutter is rejected when the spans share a
+  baseline band; moving from the bottom of one column to the top of the next
+  remains valid. Owned packets with runs use
   no reasoning for the initial draft, low for source review and none on retries; separate source
   review and the output budget remain.
   A dense two-page packet that exhausts validation retries can recover with one

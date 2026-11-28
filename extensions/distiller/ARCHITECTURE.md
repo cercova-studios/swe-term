@@ -262,8 +262,13 @@ src/
   It neither reorders the source ledger nor determines model block membership.
   Dense-page schemas enumerate selectable part/image IDs; Rust independently
   checks selections before expansion. A missing run is restored only when every
-  omission is the unique next same-column line of a hyphenated selected run;
-  any other omission still fails. Repeated centered folios above the narrow
+  omission on the owned pages is the unique next same-column line of a
+  hyphenated selected run; any other omission still fails. A prose block that
+  alternates across the gutter on the same baseline is split into the left
+  column and then the right column when each side is already in order. A scrambled side stays
+  unchanged. Any other join across a detected gutter is rejected when the spans
+  share a baseline band; moving from the bottom of one column
+  to the top of the next remains valid. Repeated centered folios above the narrow
   page-edge zone require at least three matching page numbers and isolated
   baselines, including the candidate's own baseline.
   Output assigns span IDs and bounded join operations to paragraphs, headings,
