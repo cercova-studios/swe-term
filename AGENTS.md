@@ -557,7 +557,7 @@ Check dates.
 When in doubt, read the code.
 
 For paper-backed harness research, follow
-`docs/research/papers/README.md` before creating an experiment:
+`.agents/skills/swe-term-paper-discovery/SKILL.md` before creating an experiment:
 
 1) Anchor discovery in an observed local failure or architecture decision.
 2) Search mechanism families through Hugging Face Papers; record queries,
@@ -594,7 +594,7 @@ observe a local failure or architecture decision
 1) Read root [`ARCHITECTURE.md`](ARCHITECTURE.md), especially Sections 5, 9, 10,
    and 12. Name the
    local failure, affected seam, and implemented-versus-target boundary.
-2) Follow [`docs/research/papers/README.md`](docs/research/papers/README.md) to
+2) Follow [`swe-term-paper-discovery`](.agents/skills/swe-term-paper-discovery/SKILL.md) to
    create a discovery packet. Record queries, source fallbacks, rejected
    candidates, paper notes, and synthesis.
 3) Only a synthesis disposition of `experiment-candidate` may proceed. Preserve
@@ -729,10 +729,10 @@ LEARNED CONTEXT (continual learning)
 - Prefer agent-facing UX through `swe-term` / `st`; keep extension CLIs as thin spawn/debug contracts, not parallel product CLIs.
 - When simplifying extensions (e.g. `distiller`), pare complexity without dropping functionality and lock behavior with regression tests — only the fail-closed or journey tests above, not helper suites.
 - Avoid cloud-vendor lock-in: prefer pluggable, cloud-agnostic backends that swap across GCP, AWS, Cloudflare, Modal, and turbopuffer for deployment, storage, and search/vector layers.
-- When evaluating other agent frameworks, produce thorough, candid paired "deep dive" + "critique" docs under `docs/` ("don't hold back") and validate them against the local reference checkouts before finalizing.
+- When evaluating other agent frameworks, produce thorough, candid paired "deep dive" + "critique" pages in the project wiki ("don't hold back") and validate them against the local reference checkouts before finalizing.
 
 ## Learned Workspace Facts
-- `swe-term` is a Go-based terminal/TUI SWE-agent harness intended to be invoked as `swe-term` or `st`; the primary design doc is the root `ARCHITECTURE.md`, with `docs/core/GOLANG_TUI_PLAN.md` as long-form rationale, and `docs/research/` holds paired deep-dive + critique analyses of other agent frameworks (Claude Code, Codex, flue, pi-mono, deepagents).
+- `swe-term` is a Go-based terminal/TUI SWE-agent harness intended to be invoked as `swe-term` or `st`; the primary design doc is the root `ARCHITECTURE.md`, with the wiki's Go-Harness-Design-Rationale page as long-form rationale, and the wiki's Framework-Comparison and Harness-Verdicts pages hold the comparative analyses of other agent frameworks (Claude Code, Codex, flue, pi-mono, deepagents).
 - Local reference checkouts of comparison frameworks live at the repo root and are gitignored: `flue/`, `pi-mono/`, `codex/`, `claude-code/`, `claw-code/`, `deepagents/`. Consult these when enriching framework docs.
 - The harness wraps services as extensions under `extensions/`; `extensions/distiller/` is a Rust URL→markdown extractor sidecar (thin CLI for Go spawn/debug; generated outputs are gitignored).
 - VCS is colocated Jujutsu; trunk is `dev` on `github.com/cercova-studios/swe-term`. PRs are stacked with `gh stack link --base dev` (`just stack`), not `gh pr create`.

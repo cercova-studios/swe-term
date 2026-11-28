@@ -19,7 +19,7 @@ actual state. A planning request stops at the requested planning deliverable.
 <preregister>
 1. Name the local failure or architecture decision and what a result could
    change. For a paper-backed `mechanism-hypothesis`, follow the
-   [paper discovery contract](../../../docs/research/papers/README.md) and require
+   [paper discovery contract](../swe-term-paper-discovery/SKILL.md) and require
    an `experiment-candidate` disposition. For a descriptive `benchmark`, cite the
    design document and the claim being measured.
 2. For a new ID, run `just experiment-new <id>`. In `experiments/specs/<id>/`,
@@ -74,10 +74,9 @@ actual state. A planning request stops at the requested planning deliverable.
    Keep the manifest's repo-relative evidence path and retain machine-read
    fixtures and receipts. Remove duplicates only after verification and with
    authorization.
-5. Update the [research summary](../../../docs/reports/research-and-experiments-summary.md)
-   as required by [CONTRIBUTING.md](../../../CONTRIBUTING.md#research-and-experiment-hygiene).
-   Run `just research-check` on the intended revision before committing research
-   changes.
+5. Add the finding, with citations, to the wiki's
+   [research and experiments summary](https://github.com/cercova-studios/swe-term/wiki/Research-and-Experiments-Summary)
+   through the [`swe-term-wiki`](../swe-term-wiki/SKILL.md) skill.
 </publish>
 
 <teardown>

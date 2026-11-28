@@ -4,9 +4,10 @@ This is the authoritative architecture contract for the repository. It describes
 both the implemented system and the accepted target design; every contract is
 marked accordingly so plans are not mistaken for shipped behavior.
 
-Plans, comparative evidence, design history and detailed validation records live
-in the [designated development archive](docs/README.md#designated-development-archive).
-Those records retain their dates, status and limitations.
+Specs, plans and task lists live as artifacts on GitHub issues. Comparative
+evidence, design history and detailed validation records live in the
+[project wiki](https://github.com/cercova-studios/swe-term/wiki). Those records retain their dates, status and
+limitations.
 
 ## 1. Document Contract
 
@@ -341,7 +342,8 @@ These are non-negotiable and require mechanical enforcement or tests:
   first `benchmark` evidence promoted under this contract.
 - Paper-backed hypotheses enter that contract through the mechanism-first
   discovery, source fallback, signal/noise triage, and selection workflow in
-  [`docs/research/papers/README.md`](docs/research/papers/README.md). Discovery
+  the [`swe-term-paper-discovery`](.agents/skills/swe-term-paper-discovery/SKILL.md)
+  skill. Discovery
   may propose an experiment; it cannot promote a claim into architecture.
 - Architectural drift is sensed continuously by [`cmd/drift`](cmd/drift)
   against [`docs/reports/drift-baseline.json`](docs/reports/drift-baseline.json).
@@ -349,8 +351,8 @@ These are non-negotiable and require mechanical enforcement or tests:
   than enforcing an absolute target. Re-baselining is therefore a deliberate,
   justified act, never a way to clear a red signal. Every baseline move must
   name the change that caused it and why the new level is accepted; the record
-  lives in
-  [`docs/reports/research-and-experiments-summary.md`](docs/reports/research-and-experiments-summary.md).
+  lives in the wiki's
+  [research and experiments summary](https://github.com/cercova-studios/swe-term/wiki/Research-and-Experiments-Summary).
 - Every harness mechanism has a row in
   [`docs/core/MECHANISM_LEDGER.md`](docs/core/MECHANISM_LEDGER.md). A cognitive
   aid needs a `mechanism-hypothesis` ablation before it ships by default and is
@@ -400,10 +402,11 @@ Scoped operating contracts govern their workflows unless they conflict with this
 - [CONTRIBUTING.md](CONTRIBUTING.md) governs change delivery and documentation placement.
 - [Mechanism ledger](docs/core/MECHANISM_LEDGER.md) governs mechanism classification and shipping rules.
 - [Experiments](experiments/README.md) governs execution and evidence promotion.
-- [Paper discovery](docs/research/papers/README.md) governs research selection.
+- [Paper discovery](.agents/skills/swe-term-paper-discovery/SKILL.md) governs research selection.
 
-The [development archive](docs/README.md#designated-development-archive) preserves
-roadmaps, rationale, comparisons and historical validation. Those records explain
+Issues preserve roadmaps, plans and their status; the
+[project wiki](https://github.com/cercova-studios/swe-term/wiki) preserves rationale, comparisons and historical
+validation. Those records explain
 decisions; a plan or dated result does not override current source or establish
 current verification. Accepted targets remain explicit in this architecture contract.
 

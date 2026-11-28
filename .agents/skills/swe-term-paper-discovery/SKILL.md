@@ -1,3 +1,7 @@
+---
+name: swe-term-paper-discovery
+description: Finds, triages and records paper-backed mechanisms for swe-term harness experiments through Hugging Face Papers, producing a discovery packet on the project wiki. Use before turning a paper into an experiment hypothesis, and when reviewing or reopening a research question.
+---
 # Hugging Face Papers discovery
 
 This is the upstream research contract for paper-backed harness experiments. It
@@ -6,7 +10,7 @@ does not automate taste by ranking papers; it makes the judgments that constitut
 taste visible enough to review, reproduce, and improve.
 
 Use this workflow before adding a paper-derived hypothesis to
-[`experiments/`](../../../experiments/). The output is a discovery packet, not an
+[`experiments/`](../../../experiments/README.md). The output is a discovery packet, not an
 experiment result or an architectural decision.
 
 ## Boundary
@@ -25,17 +29,20 @@ The workflow optimizes for three outcomes:
 
 ## Discovery packet
 
-Create one directory per research question:
+Create one packet per research question. Draft it in a scratch directory
+outside the repository, then publish it to the
+[project wiki](https://github.com/cercova-studios/swe-term/wiki) with the
+[`swe-term-wiki`](../swe-term-wiki/SKILL.md) skill, as these pages:
 
 ```text
-docs/research/papers/<topic>/
-  search-plan.md
-  notes/
-    <arxiv-id>.md      # swe-term transfer and disposition only
-  synthesis.md
+Papers-<topic>-search-plan
+Papers-<topic>-Note-<arxiv-id>   # dots become hyphens; swe-term transfer and disposition only
+Papers-<topic>-synthesis
 ```
 
-Start from:
+Add the packet to the
+[Paper research](https://github.com/cercova-studios/swe-term/wiki/Paper-Research)
+index page. Start from:
 
 - [`templates/SEARCH_PLAN.md`](templates/SEARCH_PLAN.md)
 - [`templates/PAPER_NOTE.md`](templates/PAPER_NOTE.md)
@@ -43,7 +50,7 @@ Start from:
 
 Publish each paper's general findings (claim, mechanism, evidence, evaluator
 audit) to the `source-insights` library first, and record the entry ID in the
-note's identity section. The repository note keeps only what is specific to
+note's identity section. The wiki note keeps only what is specific to
 swe-term: boundary conditions, transfer, cheapest falsification, admission
 gates, judgment, and disposition.
 
@@ -264,7 +271,7 @@ to reproduce paper leaderboards.
 | [AutoSaddler](https://huggingface.co/papers/2608.23041) | automatic harness optimization | `defer`; self-modification is premature before deterministic gates and trustworthy evaluators exist |
 
 The resulting portfolio is tracked in
-[`docs/plans/2026-08-27-harness-hypothesis-experiments.md`](../../plans/2026-08-27-harness-hypothesis-experiments.md).
+[Harness hypothesis experiment portfolio (#38)](https://github.com/cercova-studios/swe-term/issues/38).
 The important artifact is the chain from local failure to mechanism to evidence
 to falsifiable test—not the number of papers collected.
 

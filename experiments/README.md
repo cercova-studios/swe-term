@@ -13,7 +13,7 @@ The research portfolio lives in
 The infrastructure design lives in
 [Constrained experiment infrastructure and execution runner (#39)](https://github.com/cercova-studios/swe-term/issues/39).
 Paper-backed hypotheses enter through the discovery and research-taste contract
-in [`docs/research/papers/README.md`](../docs/research/papers/README.md).
+in the [`swe-term-paper-discovery`](../.agents/skills/swe-term-paper-discovery/SKILL.md) skill.
 
 ## Current command surface
 
