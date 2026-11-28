@@ -227,6 +227,15 @@ most of the +9,377. Recommend keeping the type-level kinds and either
 dropping `variable_declarator` or restricting it to module-level bindings.
 Owner decision, not something this measurement settles.
 
+**Decided 2026-11-28: restrict to module-level bindings.** A
+`variable_declarator` is a def only when its declaration sits directly in
+`program`, or in an `export_statement` that does. Namespace-level bindings
+are not yet included. Re-measured on zod `5ff9566`: defs went from 10,765 to
+**4,053** (2.9× the spike). Calls are unchanged at 43,964. The remaining
++2,665 are the deliberate widening: interfaces, type aliases, enums, and
+module-level bindings. It has not been broken down by kind. The unit test
+`only_module_level_bindings_are_defs` locks the rule.
+
 **2. calls +76 (0.17%) — the engine is more complete than the spike.** The
 spike set `callee_name = None` for any callee that was neither a plain
 identifier nor a member expression with a `property` field, and then skipped
@@ -261,9 +270,14 @@ went from 2,201 to 6,854. The largest caller node fell from 27,993 calls
 (63.7%) to 1,683 (3.8%). That node is the module scope of
 `v4/classic/tests/to-json-schema.test.ts`, whose top-level `test(...)`
 calls are expected there. Defs and calls are unchanged (10,765 / 43,964).
-The unit test `caller_identity_is_file_scoped` locks the property. Divergence
-1 (`variable_declarator`) is still an open owner decision. Inside a function,
-a local binding still becomes the caller of calls in its initializer.
+The unit test `caller_identity_is_file_scoped` locks the property.
+
+After divergence 1 was decided (2026-11-28), local bindings are no longer
+callers. Distinct caller keys went from 6,854 to 2,106. The largest node grew
+from 1,683 to 2,416 calls (5.5%). It is the same test file's module scope,
+which now also receives calls from inside anonymous `test(() => …)`
+callbacks. Those calls used to go to a local `const` inside the callback.
+Anonymous functions are not defs, so the module scope is the correct owner.
 
 Still outstanding for Slice 1's done-condition: the incremental ==
 from-scratch differential suite over the phase1–3 commit chain, and the

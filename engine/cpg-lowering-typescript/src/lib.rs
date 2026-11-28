@@ -36,6 +36,21 @@ pub fn lower(
     );
     Ok((defs, calls))
 }
+/// A `const`/`let`/`var` binding is a def only at module scope (optionally
+/// exported). Function locals are not API surface, and treating them as defs
+/// would make them the caller of calls in their own initializers.
+// ponytail: namespace-level bindings (`namespace N { const x }`) are skipped;
+// add `internal_module` bodies if a corpus shows they matter.
+fn is_module_level(declarator: tree_sitter::Node) -> bool {
+    module_scope(declarator).is_some_and(|s| s.kind() == "program")
+}
+fn module_scope(declarator: tree_sitter::Node) -> Option<tree_sitter::Node> {
+    let scope = declarator.parent()?.parent()?;
+    if scope.kind() == "export_statement" {
+        return scope.parent();
+    }
+    Some(scope)
+}
 fn line(n: tree_sitter::Node) -> u32 {
     n.start_position().row as u32 + 1
 }
@@ -59,8 +74,8 @@ fn walk(
             | "interface_declaration"
             | "type_alias_declaration"
             | "enum_declaration"
-            | "variable_declarator"
-    ) {
+    ) || (kind == "variable_declarator" && is_module_level(n))
+    {
         if let Some(name) = n.child_by_field_name("name") {
             let def = Def {
                 name: src[name.byte_range()].to_string(),
@@ -125,6 +140,16 @@ mod tests {
         assert!(c
             .iter()
             .any(|x| x.caller == "a.tsx:App:1" && x.callee == "render"));
+    }
+    /// Module-level bindings (plain or exported) are defs; locals are not, so
+    /// calls in a local's initializer stay attributed to the enclosing def.
+    #[test]
+    fn only_module_level_bindings_are_defs() {
+        let src = "const a = 1;\nexport let b = 2;\nfunction f() { const local = g(); }\n";
+        let (d, c) = lower(src, "m.ts", false).unwrap();
+        let names: Vec<_> = d.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "f"]);
+        assert_eq!(c[0].caller, "m.ts:f:3");
     }
     /// Slice 2 precondition: blast radius walks callers, so module scope and
     /// same-named defs must not collapse into one node across files or lines.
