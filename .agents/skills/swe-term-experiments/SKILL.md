@@ -22,12 +22,21 @@ actual state. A planning request stops at the requested planning deliverable.
    [paper discovery contract](../swe-term-paper-discovery/SKILL.md) and require
    an `experiment-candidate` disposition. For a descriptive `benchmark`, cite the
    design document and the claim being measured.
-2. For a new ID, run `just experiment-new <id>`. In `experiments/specs/<id>/`,
-   record the hypothesis, null, one independent variable, fixtures, commands,
-   repetitions, randomness, tool and model identities, resource bounds, and
-   evaluator with its acceptance rule. Keep comparators and budgets fixed
+2. For a new ID, run `just experiment-new <id>`. It creates
+   `experiments/specs/<id>/manifest.json` and `fixtures/README.md`. Record the
+   hypothesis, null, one independent variable, fixtures, commands, repetitions,
+   randomness, tool and model identities, resource bounds, and evaluator with
+   its acceptance rule in the manifest. Keep comparators and budgets fixed
    across paired variants.
-3. Freeze the source and evaluator identities. For directory fixtures, run
+3. Create or reuse the experiment's issue (step 2 of `<publish>` gives the title,
+   label and type). Draft its `spec.md` artifact from
+   [`templates/spec.md`](templates/spec.md) and attach it with
+   `gh issue artifact create <issue> spec.md`. Follow
+   [`swe-term-work-items`](../swe-term-work-items/SKILL.md) for editing and
+   resolving artifacts. Preregistration freezes `spec.md`: after the ready gate,
+   change it only through a new preregistration, never by editing the frozen
+   version.
+4. Freeze the source and evaluator identities. For directory fixtures, run
    `just experiment-digest <id>` and record the digest. Run
    `just experiment-validate <id>` while editing. Set the status to
    `preregistered`, then run `just experiment-ready <id>`. A failed gate blocks
@@ -52,11 +61,13 @@ actual state. A planning request stops at the requested planning deliverable.
 <publish>
 1. Review component metrics, failures, discordant cases, and provenance before
    selecting evidence. Keep raw trajectories local. Curate redacted evidence at
-   `experiments/evidence/<id>/` under its
+   `experiments/evidence/<id>/` (machine-read files) and the issue's
+   `evidence.md` artifact (the write-up), under the
    [evidence contract](../../../experiments/evidence/README.md). Preserve
    negative and inconclusive outcomes. Report limitations and promotion status
    separately. Architecture promotion requires an explicit human decision.
-2. With publication authorized, reuse the issue for this experiment ID. For a
+2. With publication authorized, reuse the issue for this experiment ID, which
+   preregistration created. For a
    new issue in `cercova-studios/swe-term`, use title `[Experiment] <id>`, label
    `experiment`, and issue type `Feature`. Use `gh issue create` with
    `--body-file`, `--label experiment`, and `--type Feature`. Record the pinned

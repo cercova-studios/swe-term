@@ -337,8 +337,8 @@ These are non-negotiable and require mechanical enforcement or tests:
   measurement of an external tool or artifact, gated by a design-document
   reference instead of a paper). A `benchmark` experiment is how a `Target`
   extension point in Section 9 — e.g. an analyzer/enrichment adapter — earns
-  evidence before it has code. The Fleet CPG engine's nine curated bundles
-  under [`experiments/evidence/fleet-cpg-*`](experiments/evidence/) are the
+  evidence before it has code. The Fleet CPG engine's nine curated bundles,
+  on their [`[Experiment] fleet-cpg-*` issues](https://github.com/cercova-studios/swe-term/issues?q=label%3Aexperiment), are the
   first `benchmark` evidence promoted under this contract.
 - Paper-backed hypotheses enter that contract through the mechanism-first
   discovery, source fallback, signal/noise triage, and selection workflow in

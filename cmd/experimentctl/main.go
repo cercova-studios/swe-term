@@ -226,10 +226,9 @@ func newExperiment(root, id string) (created bool, err error) {
 
 	target := filepath.Join(root, "experiments", "specs", id)
 	manifestPath := filepath.Join(target, "manifest.json")
-	readmePath := filepath.Join(target, "README.md")
 	fixturesPath := filepath.Join(target, "fixtures", "README.md")
 	if _, statErr := os.Stat(target); statErr == nil {
-		if fileExists(manifestPath) && fileExists(readmePath) && fileExists(fixturesPath) {
+		if fileExists(manifestPath) && fileExists(fixturesPath) {
 			return false, nil
 		}
 		return false, fmt.Errorf("refusing to modify partial experiment directory %s", target)
@@ -252,7 +251,6 @@ func newExperiment(root, id string) (created bool, err error) {
 		to   string
 	}{
 		{from: filepath.Join(root, "experiments", "templates", "manifest.json"), to: manifestPath},
-		{from: filepath.Join(root, "experiments", "templates", "README.md"), to: readmePath},
 		{from: filepath.Join(root, "experiments", "templates", "FIXTURES.md"), to: fixturesPath},
 	}
 	for _, item := range templates {

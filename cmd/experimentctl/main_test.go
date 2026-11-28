@@ -120,7 +120,7 @@ func TestNewExperimentProducesValidDraftAndBlocksPrematureRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"manifest.json", "README.md", "FIXTURES.md"} {
+	for _, name := range []string{"manifest.json", "FIXTURES.md"} {
 		source := filepath.Join(projectRoot, "experiments", "templates", name)
 		target := filepath.Join(root, "experiments", "templates", name)
 		copyTestFile(t, source, target)
