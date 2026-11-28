@@ -401,6 +401,18 @@ Canonical contract: `CONTRIBUTING.md`. Command surface: `justfile`.
 </vcs-and-prs>
 
 ────────────────────────────────────────────────────────
+WORK ITEMS
+────────────────────────────────────────────────────────
+
+<work-items>
+A unit of work is one GitHub issue. Its spec, plan and task list are issue
+artifacts named `spec.md`, `plan.md` and `task.md`, following
+`.agents/skills/swe-term-work-items/SKILL.md`. Do not add plan, spec, TODO or
+backlog markdown files to the repository. Cross-cutting rationale and research
+go to the wiki, following `.agents/skills/swe-term-wiki/SKILL.md`.
+</work-items>
+
+────────────────────────────────────────────────────────
 DEBUGGING DISCIPLINE
 ────────────────────────────────────────────────────────
 
