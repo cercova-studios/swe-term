@@ -1,7 +1,7 @@
 //! Corpus measurement against a real, pinned checkout.
 //!
-//! Slice 1's done-condition in
-//! `docs/plans/2026-09-05-fleet-cpg-engine-implementation.md` requires the
+//! Slice 1's done-condition in the Fleet CPG engine plan
+//! (https://github.com/cercova-studios/swe-term/issues/41) requires the
 //! engine to reproduce the counts recorded by the validated Python spike on
 //! the pinned zod revision, "or document every divergence with a reason".
 //! The unit tests in `src/lib.rs` cover lowering primitives on synthetic
@@ -20,8 +20,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Facts recorded by the Python spike at zod `5ff9566`, from
-/// `experiments/evidence/fleet-cpg-phase4-second-language/` (TypeScript
+/// Facts recorded by the Python spike at zod `5ff9566`, from the
+/// fleet-cpg-phase4-second-language evidence
+/// (https://github.com/cercova-studios/swe-term/issues/70; TypeScript
 /// variant, 3/3 repetitions). The spike lowered three node kinds
 /// (function/class/method declarations) and identified every symbol as
 /// `file:line:name`.
@@ -92,7 +93,14 @@ fn agrees_with_recorded_spike_facts() {
         }
     }
 
-    let module_scoped = callers.get("<module>").copied().unwrap_or(0);
+    // Largest single caller node; before the file-scoping fix this was the
+    // shared bare "<module>" key holding 63.7% of all calls.
+    let module_scoped = callers
+        .iter()
+        .filter(|(k, _)| k.ends_with("::<module>"))
+        .map(|(_, c)| *c)
+        .max()
+        .unwrap_or(0);
 
     eprintln!("\n--- cpg-lowering-typescript vs recorded spike facts ---");
     eprintln!("corpus: {}", root.display());
@@ -116,7 +124,7 @@ fn agrees_with_recorded_spike_facts() {
     );
     eprintln!("  distinct caller keys: {}", callers.len());
     eprintln!(
-        "  calls attributed to the bare \"<module>\" key: {module_scoped} \
+        "  calls on the largest per-file module key: {module_scoped} \
          ({:.1}% of all calls)",
         100.0 * module_scoped as f64 / calls_total.max(1) as f64
     );

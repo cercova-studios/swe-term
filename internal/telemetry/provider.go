@@ -13,7 +13,7 @@ import (
 	// attribute strings while v1.42.0 and v1.43.0 carry zero. The otel module
 	// may be upgraded freely; this import may not, until that repository tags a
 	// release. See
-	// docs/plans/2026-10-06-openinference-openllmetry-integration-research.md
+	// https://github.com/cercova-studios/swe-term/issues/43
 	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 	"go.opentelemetry.io/otel/trace"
 

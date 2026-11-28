@@ -23,8 +23,6 @@ setup:
     if [ ! -d .jj ]; then
         jj git init --colocate
     fi
-    # Only colocated checkouts have a Git dir; jj-only checkouts rely on `just research-check`.
-    if [ -d .git ]; then git config core.hooksPath .githooks; fi
     if ! gh stack --help >/dev/null 2>&1; then
         gh extension install github/gh-stack
     fi
@@ -42,17 +40,20 @@ run *args:
     go run . {{args}}
 
 # Create and validate VCS-neutral research experiment specifications.
+# quote() shell-escapes the id before interpolation. The default shell is
+# `sh -c`, so an unquoted {{id}} is parsed by the shell before experimentctl
+# can reject it.
 experiment-new id:
-    go run ./cmd/experimentctl new {{id}}
+    go run ./cmd/experimentctl new {{quote(id)}}
 
 experiment-validate id:
-    go run ./cmd/experimentctl validate {{id}}
+    go run ./cmd/experimentctl validate {{quote(id)}}
 
 experiment-ready id:
-    go run ./cmd/experimentctl ready {{id}}
+    go run ./cmd/experimentctl ready {{quote(id)}}
 
 experiment-digest id:
-    go run ./cmd/experimentctl digest {{id}}
+    go run ./cmd/experimentctl digest {{quote(id)}}
 
 experiment-list:
     go run ./cmd/experimentctl list
@@ -70,20 +71,20 @@ drift-strict:
 drift-accept:
     go run ./cmd/drift -update
 
+# Render .agents/agents/*.md into Claude Code, Codex, OpenCode and Copilot CLI agent files.
+agents:
+    python3 scripts/agents.py
+
+# Fail if a rendered agent file is missing, hand-edited or orphaned.
+agents-check:
+    python3 scripts/agents.py --check
+
 fetch:
     jj git fetch
 
-# Fail if a revision touches research/experiment records without updating the
-# compiled summary. jj has no commit hooks, so run this before `jj commit`
-# (defaults to the working copy) or on any revision. Bypass: SKIP_RESEARCH_CHECK=1.
-research-check rev='@':
-    jj diff -r {{rev}} --name-only | sh scripts/check-research-summary.sh
-
 # Push bookmarks (bottom to top) and open/update a GitHub stack against trunk `dev`.
-# Runs `research-check` on every bookmark first.
 # usage: just stack layer1 layer2
 stack +bookmarks:
-    for b in {{bookmarks}}; do just research-check "$b"; done
     for b in {{bookmarks}}; do jj --no-pager git push --bookmark "$b"; done
     gh stack link --base dev --open {{bookmarks}}
 

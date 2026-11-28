@@ -23,8 +23,33 @@ pub fn lower(
     let file = file.into();
     let mut defs = Vec::new();
     let mut calls = Vec::new();
-    walk(tree.root_node(), source, &file, None, &mut defs, &mut calls);
+    // Calls outside any def belong to a per-file module node, so module-level
+    // calls in different files stay distinct.
+    let module = format!("{file}::<module>");
+    walk(
+        tree.root_node(),
+        source,
+        &file,
+        module,
+        &mut defs,
+        &mut calls,
+    );
     Ok((defs, calls))
+}
+/// A `const`/`let`/`var` binding is a def only at module scope (optionally
+/// exported). Function locals are not API surface, and treating them as defs
+/// would make them the caller of calls in their own initializers.
+// ponytail: namespace-level bindings (`namespace N { const x }`) are skipped;
+// add `internal_module` bodies if a corpus shows they matter.
+fn is_module_level(declarator: tree_sitter::Node) -> bool {
+    module_scope(declarator).is_some_and(|s| s.kind() == "program")
+}
+fn module_scope(declarator: tree_sitter::Node) -> Option<tree_sitter::Node> {
+    let scope = declarator.parent()?.parent()?;
+    if scope.kind() == "export_statement" {
+        return scope.parent();
+    }
+    Some(scope)
 }
 fn line(n: tree_sitter::Node) -> u32 {
     n.start_position().row as u32 + 1
@@ -33,11 +58,13 @@ fn walk(
     n: tree_sitter::Node,
     src: &str,
     file: &str,
-    owner: Option<String>,
+    owner: String,
     defs: &mut Vec<Def>,
     calls: &mut Vec<Call>,
 ) {
     let kind = n.kind();
+    // `caller` is the enclosing def's `Def::key()`, so call edges join to
+    // defs exactly and same-named symbols never merge into one node.
     let mut current = owner;
     if matches!(
         kind,
@@ -47,18 +74,18 @@ fn walk(
             | "interface_declaration"
             | "type_alias_declaration"
             | "enum_declaration"
-            | "variable_declarator"
-    ) {
+    ) || (kind == "variable_declarator" && is_module_level(n))
+    {
         if let Some(name) = n.child_by_field_name("name") {
-            let text = &src[name.byte_range()];
-            defs.push(Def {
-                name: text.to_string(),
+            let def = Def {
+                name: src[name.byte_range()].to_string(),
                 file: file.into(),
                 line_start: line(n),
                 line_end: n.end_position().row as u32 + 1,
                 resolution_tier: ResolutionTier::SyntacticHeuristic,
-            });
-            current = Some(text.into());
+            };
+            current = def.key();
+            defs.push(def);
         }
     }
     if kind == "call_expression" {
@@ -73,7 +100,7 @@ fn walk(
                 &src[f.byte_range()]
             };
             calls.push(Call {
-                caller: current.clone().unwrap_or_else(|| "<module>".into()),
+                caller: current.clone(),
                 callee: callee_name.into(),
                 file: file.into(),
                 line: line(n),
@@ -110,7 +137,38 @@ mod tests {
         )
         .unwrap();
         assert!(d.iter().any(|x| x.name == "App"));
-        assert!(c.iter().any(|x| x.caller == "App" && x.callee == "render"));
+        assert!(c
+            .iter()
+            .any(|x| x.caller == "a.tsx:App:1" && x.callee == "render"));
+    }
+    /// Module-level bindings (plain or exported) are defs; locals are not, so
+    /// calls in a local's initializer stay attributed to the enclosing def.
+    #[test]
+    fn only_module_level_bindings_are_defs() {
+        let src = "const a = 1;\nexport let b = 2;\nfunction f() { const local = g(); }\n";
+        let (d, c) = lower(src, "m.ts", false).unwrap();
+        let names: Vec<_> = d.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "f"]);
+        assert_eq!(c[0].caller, "m.ts:f:3");
+    }
+    /// Slice 2 precondition: blast radius walks callers, so module scope and
+    /// same-named defs must not collapse into one node across files or lines.
+    #[test]
+    fn caller_identity_is_file_scoped() {
+        let src = "init();\nfunction f() { a(); }\nfunction f() { b(); }\n";
+        let (d1, c1) = lower(src, "x.ts", false).unwrap();
+        let (_, c2) = lower(src, "y.ts", false).unwrap();
+        let caller = |c: &[Call], callee: &str| {
+            c.iter()
+                .find(|x| x.callee == callee)
+                .unwrap()
+                .caller
+                .clone()
+        };
+        assert_eq!(caller(&c1, "init"), "x.ts::<module>");
+        assert_ne!(caller(&c1, "init"), caller(&c2, "init"));
+        assert_ne!(caller(&c1, "a"), caller(&c1, "b"));
+        assert!(d1.iter().any(|d| d.key() == caller(&c1, "a")));
     }
     #[test]
     fn member_expression_callee() {

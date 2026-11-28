@@ -5,7 +5,7 @@
 // internal/architecture/fitness_test.go); this runs outside the change
 // lifecycle, on a schedule or on demand, and answers a different question —
 // not "is this change legal" but "what has been slowly getting worse."
-// See docs/plans/2026-09-20-test-quality-and-architectural-fitness-steering.md.
+// See https://github.com/cercova-studios/swe-term/issues/42.
 //
 // Drift is a delta, not a state, so every signal is judged against a
 // checked-in baseline rather than an absolute threshold. Absolute thresholds
@@ -39,7 +39,7 @@ import (
 const (
 	modulePrefix = "swe-term"
 	// One baseline, one path. Add a flag when a second one exists.
-	baselinePath = "docs/reports/drift-baseline.json"
+	baselinePath = "cmd/drift/baseline.json"
 )
 
 // signal is one measured health value. HigherIsBetter records which direction

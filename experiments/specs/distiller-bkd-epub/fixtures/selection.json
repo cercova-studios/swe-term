@@ -1,0 +1,47 @@
+{
+  "seed": 20261012,
+  "export_rows": 851,
+  "eligible_unique_urls": 803,
+  "selection": [
+    {
+      "url": "https://medium.com/design-bridges/optical-effects-9fca82b4cd9a",
+      "title": "Optical effects in user interfaces",
+      "fixture": null,
+      "acquisition_exit": 56,
+      "acquisition_error": "  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n\n  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\n  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\ncurl: (56) The requested URL returned error: 403\n"
+    },
+    {
+      "url": "http://johnsalvatier.org/blog",
+      "title": "John Salvatier",
+      "fixture": "article-2.html",
+      "acquisition_exit": 0,
+      "acquisition_error": "",
+      "sha256": "46a855e889cb00e3fbb51e0afc255b790e4c6fbd8c65e92ae6cc71b0d50a8cbb"
+    },
+    {
+      "url": "https://andymasley.substack.com/p/individual-ai-use-is-not-bad-for",
+      "title": "Using ChatGPT is not bad for the environment",
+      "fixture": "article-3.html",
+      "acquisition_exit": 0,
+      "acquisition_error": "",
+      "sha256": "904ad81f116dc3fc718b5344e462ee446fb9778edcd1bf6eaa250917332ad71c"
+    },
+    {
+      "url": "http://blog.fogus.me/2011/09/08/10-technical-papers-every-programmer-should-read-at-least-twice",
+      "title": "10 Technical Papers Every Programmer Should Read (At Least Twice)",
+      "fixture": "article-4.html",
+      "acquisition_exit": 0,
+      "acquisition_error": "",
+      "sha256": "af7e84d7376faca3f51bd0d171a2c1cf7a6a71a7a121a8a92181b0d4a8068a07"
+    },
+    {
+      "url": "https://alexeyondata.substack.com/p/how-i-dropped-our-production-database",
+      "title": "How I Dropped Our Production Database and Now Pay 10% More for AWS",
+      "fixture": "article-5.html",
+      "acquisition_exit": 0,
+      "acquisition_error": "",
+      "sha256": "72ed0d3f330b5e2d6a6da6a86f4f30a206cd974cec2292cbcdf7b1e5bf1bd58e"
+    }
+  ],
+  "captured_bytes_redistributed": false
+}

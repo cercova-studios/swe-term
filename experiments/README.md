@@ -5,12 +5,15 @@ agent-harness mechanisms. It separates experimental intent from execution
 infrastructure so an agent can reproduce a paper claim without inventing a
 workspace layout, evidence format, or promotion process.
 
+Use the [swe-term-experiments skill](../.agents/skills/swe-term-experiments/SKILL.md)
+to preregister a study, publish reviewed evidence, or tear down a run.
+
 The research portfolio lives in
-[`docs/plans/2026-08-27-harness-hypothesis-experiments.md`](../docs/plans/2026-08-27-harness-hypothesis-experiments.md).
+[Harness hypothesis experiment portfolio (#38)](https://github.com/cercova-studios/swe-term/issues/38).
 The infrastructure design lives in
-[`docs/plans/2026-08-29-experiment-infrastructure-design.md`](../docs/plans/2026-08-29-experiment-infrastructure-design.md).
+[Constrained experiment infrastructure and execution runner (#39)](https://github.com/cercova-studios/swe-term/issues/39).
 Paper-backed hypotheses enter through the discovery and research-taste contract
-in [`docs/research/papers/README.md`](../docs/research/papers/README.md).
+in the [`swe-term-paper-discovery`](../.agents/skills/swe-term-paper-discovery/SKILL.md) skill.
 
 ## Current command surface
 
@@ -43,20 +46,25 @@ experiments/
   schema/
     manifest.schema.json       # portable machine-readable contract
   templates/
-    README.md                  # preregistration/report template
     manifest.json
     FIXTURES.md
   specs/
     <experiment-id>/
-      README.md
       manifest.json
       fixtures/
         README.md
   runs/
     <experiment-id>/<run-id>/  # raw append-only output; ignored by Git
   evidence/
-    <experiment-id>/           # reviewed, redacted, publishable evidence
+    <experiment-id>/           # reviewed, machine-read evidence (summaries, receipts)
 ```
+
+The prose lives on the experiment's GitHub issue, titled `[Experiment] <id>` and
+labeled `experiment`. Its artifacts are `spec.md` (hypothesis, design and
+preregistration; template in the
+[`swe-term-experiments`](../.agents/skills/swe-term-experiments/templates/spec.md)
+skill), `results.md` and `evidence.md` (the reviewed write-up). The manifest
+and fixture digests stay in the repository because the gates read them.
 
 Specifications are reviewed inputs. Raw runs are local working data. Evidence
 is a deliberate promotion of selected results after secret scanning and human
@@ -139,9 +147,10 @@ Hyperfine provides timing statistics only; it does not replace terminal,
 effect, artifact, or evidence-promotion records.
 
 The directory digest binds sorted relative paths, executable bits, file sizes,
-and streamed file contents. Symlinks and non-regular files fail closed so a
-fixture cannot escape its declared tree. `experiment-ready` recomputes this
-digest for `directory` sources.
+and streamed file contents of regular files. Empty directories are not part of
+the digest. Symlinks and non-regular files fail closed, including a source root
+that is itself a symlink, so a fixture cannot escape its declared tree.
+`experiment-ready` recomputes this digest for `directory` sources.
 
 ## Isolation rules
 
