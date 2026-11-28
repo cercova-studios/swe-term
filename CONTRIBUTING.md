@@ -131,6 +131,15 @@ Do not land helper, constructor, mapper, formatter, ranking, or string-snapshot 
 - Force-pushing `dev`
 - Treating the Nix flake as required, or mise as the Go version manager (Go lives in `go.mod`)
 
+## Work items
+
+Each unit of work (feature, fix, refactor, experiment, migration) is one GitHub
+issue. Its specification, plan and task list are issue artifacts named
+`spec.md`, `plan.md` and `task.md`. They are not repository files. The
+[`swe-term-work-items`](.agents/skills/swe-term-work-items/SKILL.md) skill gives
+the commands and conventions. Reference the issue from the pull request with
+`Closes #<n>`.
+
 ## Documentation placement
 
 Keep usage, setup, current interfaces, architecture and operating rules beside

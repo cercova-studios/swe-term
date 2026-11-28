@@ -30,8 +30,9 @@ the cited claim against the current code or owning contract.
    verification, including changed assumptions and unresolved failures.
 3. At closeout, preserve a finding when it explains a decision, exposes a
    recurring failure mode, or saves a later contributor from repeating
-   research. Keep routine progress and task tracking in their existing issue
-   or PR. Report wiki updates as pending if publication is outside scope.
+   research. Keep a unit of work's spec, plan and tasks on its issue (see
+   [`swe-term-work-items`](../swe-term-work-items/SKILL.md)). Report wiki
+   updates as pending if publication is outside scope.
 </develop_and_review>
 
 <choose_where_to_write>
@@ -41,6 +42,9 @@ the cited claim against the current code or owning contract.
 - Use the repo for current behavior, contributor setup, architecture
   constraints, safety and operating rules, tests, frozen specs, and inputs
   or receipts that tooling consumes.
+- Use one issue per unit of work, with `spec.md`, `plan.md` and `task.md`
+  artifacts, for specifications, plans and task lists. See
+  [`swe-term-work-items`](../swe-term-work-items/SKILL.md).
 - Use the experiment issue and its artifacts for individual runs and curated
   results. Keep [experiment inputs and local evidence](../../../experiments/README.md)
   under the repository contract. The wiki can summarize findings across

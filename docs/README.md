@@ -17,6 +17,14 @@ and [contributor operations](../CONTRIBUTING.md).
   runners, fixtures, schemas and tests stay with the code.
 - [Drift baseline](reports/drift-baseline.json) is an executable operating baseline.
 
+## Work items
+
+Specifications, plans and task lists live as `spec.md`, `plan.md` and
+`task.md` artifacts on GitHub issues. See the
+[swe-term-work-items skill](../.agents/skills/swe-term-work-items/SKILL.md).
+The archive paths below are being moved to issues and the wiki under
+[#35](https://github.com/cercova-studios/swe-term/issues/35).
+
 ## Designated development archive
 
 The [project wiki](https://github.com/cercova-studios/swe-term/wiki) holds
