@@ -48,7 +48,6 @@ jj new dev@origin
 jj diff
 just test
 just vet
-just research-check   # only bites if you touched research/experiment records
 jj commit -m "why this change exists"
 jj bookmark create feat/short-name -r @-
 ```
@@ -57,26 +56,13 @@ Bookmark the immutable commit (`@-` after `jj commit`), not the empty working co
 
 History surgery stays native jj: `describe`, `new`, `squash`, `edit`, `undo`. Do not wrap those in just recipes.
 
-## Research and experiment hygiene
+## Research and experiment records
 
-A change touching `docs/research/papers/` or `experiments/{specs,evidence}/`
-must update
-[`docs/reports/research-and-experiments-summary.md`](docs/reports/research-and-experiments-summary.md)
-in the same commit. `scripts/check-research-summary.sh` enforces it at three
-points, since jj has no commit hooks:
-
-- `just research-check [rev]` runs it on a jj revision (default `@`, the
-  working copy). Run it before `jj commit`.
-- `just stack` runs it on every bookmark before pushing, so a layer that
-  skipped the check cannot reach a PR.
-- `just setup` installs a Git `pre-commit` hook (`.githooks/`, wired via
-  `core.hooksPath`) for anyone committing through Git.
-
-It's a mechanical check — did the summary file change at all — not a content
-check; update the summary with what was actually found, citations included,
-don't just touch it to pass the check. Bypass with `SKIP_RESEARCH_CHECK=1`
-(or `git commit --no-verify`) for changes that carry no new finding (a typo
-fix, a formatting pass).
+When research or an experiment produces a finding, add it with citations to the
+wiki's [research and experiments summary](https://github.com/cercova-studios/swe-term/wiki/Research-and-Experiments-Summary)
+before the work item closes. Paper discovery follows the
+[`swe-term-paper-discovery`](.agents/skills/swe-term-paper-discovery/SKILL.md)
+skill and publishes its packets to the wiki.
 
 ## Stacked pull requests
 
@@ -147,10 +133,9 @@ the code. Lead READMEs with useful examples and describe supported prerequisites
 and bounds. Keep tests, runnable examples, schemas, licenses, experiment execution
 contracts and safety/recovery rules with their owners.
 
-The [documentation index](docs/README.md#designated-development-archive) designates
-the existing planning and historical-evidence paths as the development archive.
-Put plans, TODOs, design history and detailed validation/provenance there; link
-from current guides. Preserve status, source identity and limitations. The running
-summary stays at its gated path; frozen experiment metadata is not silently rewritten.
+Put specs, plans and TODOs on the work item's issue (see [Work items](#work-items)).
+Put design history, comparisons and detailed validation/provenance in the
+[project wiki](https://github.com/cercova-studios/swe-term/wiki); link from current guides. Preserve status, source
+identity and limitations. Frozen experiment metadata is not silently rewritten.
 Historical tests do not imply current verification. Check privacy before publishing
 archive material. Wiki publication and commits still require their usual authorization.

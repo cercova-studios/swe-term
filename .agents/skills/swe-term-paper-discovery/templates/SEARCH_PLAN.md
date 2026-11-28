@@ -35,7 +35,7 @@ Use `high`, `medium`, `low`, or `unknown`; do not sum the ratings.
 | | | | | | | | | |
 
 Screen decisions are `deep-read`, `watch`, or `reject`. Link every deep-read
-candidate to a note under `notes/`.
+candidate to a `Papers-<topic>-Note-<arxiv-id>` wiki page.
 
 ## Exclusions
 

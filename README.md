@@ -51,7 +51,7 @@ just fmt
 just drift       # compare against the versioned architecture baseline
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for delivery and research-change checks.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for delivery, work items and research records.
 [Documentation](docs/README.md) routes current interfaces and operating contracts;
 [experiments/README.md](experiments/README.md) defines the experiment workflow.
 
