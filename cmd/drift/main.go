@@ -39,7 +39,7 @@ import (
 const (
 	modulePrefix = "swe-term"
 	// One baseline, one path. Add a flag when a second one exists.
-	baselinePath = "docs/reports/drift-baseline.json"
+	baselinePath = "cmd/drift/baseline.json"
 )
 
 // signal is one measured health value. HigherIsBetter records which direction

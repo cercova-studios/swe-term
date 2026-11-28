@@ -409,5 +409,5 @@ and does not rewrite attribute-like strings inside code.
 
 Source-derived regression fixtures remain in [tests/fixtures/](tests/fixtures/),
 beside the public CLI journeys. Historical comparisons and validation records
-belong in the [development archive](../../docs/README.md#designated-development-archive);
+belong in the [project wiki](https://github.com/cercova-studios/swe-term/wiki);
 they do not establish current general fidelity.

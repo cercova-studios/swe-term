@@ -346,7 +346,7 @@ These are non-negotiable and require mechanical enforcement or tests:
   skill. Discovery
   may propose an experiment; it cannot promote a claim into architecture.
 - Architectural drift is sensed continuously by [`cmd/drift`](cmd/drift)
-  against [`docs/reports/drift-baseline.json`](docs/reports/drift-baseline.json).
+  against [`cmd/drift/baseline.json`](cmd/drift/baseline.json).
   It is a **ratchet, not a threshold**: it blocks new or worsened values rather
   than enforcing an absolute target. Re-baselining is therefore a deliberate,
   justified act, never a way to clear a red signal. Every baseline move must
