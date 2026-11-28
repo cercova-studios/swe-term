@@ -28,9 +28,9 @@ Nothing in this archive is a current capability or verification claim.
 - **Rationale, comparisons, paper research and the research summary** are in the
   [project wiki](https://github.com/cercova-studios/swe-term/wiki). See the
   [swe-term-wiki skill](../.agents/skills/swe-term-wiki/SKILL.md).
-- **Experiment evidence** stays under [`experiments/evidence/`](../experiments/evidence/)
-  until it moves to the experiment issues under
-  [#35](https://github.com/cercova-studios/swe-term/issues/35).
+- **Experiment specs, results and evidence write-ups** are artifacts on the
+  [`[Experiment] <id>` issues](https://github.com/cercova-studios/swe-term/issues?q=label%3Aexperiment). Manifests, fixtures, runners and
+  machine-read evidence stay under [`experiments/`](../experiments/README.md).
 
 General source-derived research lives in the source-insights library at
 `~/.agents/knowledge/sources/`; local entry IDs are retained where cited.
