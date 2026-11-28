@@ -25,7 +25,7 @@ Those records retain their dates, status and limitations.
 
 - A general-purpose, minimal agent harness that can extend and improve itself
   under the harness's authority (see the
-  [agent-editable harness direction](docs/plans/2026-09-05-agent-editable-harness.md)).
+  [agent-editable harness direction](https://github.com/cercova-studios/swe-term/issues/40)).
 - One runtime behind three surfaces: the TUI, headless mode, and language SDKs
   (Python and TypeScript for Node/Bun) that embed the agent in another
   program, in the manner of the Claude Agent SDK and pi's
@@ -245,7 +245,7 @@ may refine their representation without weakening Sections 6 or 10.
   `internal/telemetry/provider_test.go`. No OpenTelemetry type enters
   `internal/core` (invariant 13). Tracing is off unless an OTLP endpoint is
   configured, so a default local run opens no connection. Design evidence:
-  [`docs/plans/2026-10-06-openinference-openllmetry-integration-research.md`](docs/plans/2026-10-06-openinference-openllmetry-integration-research.md).
+  [Instrument swe-term with GenAI tracing conventions (#43)](https://github.com/cercova-studios/swe-term/issues/43).
 - **Tool adapters — contract implemented, adapters target.** Add bounded actions with the same manifest, effect,
   journal, and receipt contracts in every implementation language
   ([`internal/core/tool.go`](internal/core/tool.go),
@@ -262,7 +262,7 @@ may refine their representation without weakening Sections 6 or 10.
   behind `internal/analyzer/cpg`. Evidence for its design is preregistered
   `benchmark` experiments curated under `experiments/evidence/fleet-cpg-*`;
   the implementation plan is
-  [`docs/plans/2026-09-05-fleet-cpg-engine-implementation.md`](docs/plans/2026-09-05-fleet-cpg-engine-implementation.md).
+  [Fleet CPG engine implementation (#41)](https://github.com/cercova-studios/swe-term/issues/41).
   An adapter of this kind must refuse to merge a diff overlay against a base
   snapshot whose revision is not the diff's parent revision, and report
   staleness explicitly instead of merging — a base one unrelated commit away
@@ -383,7 +383,7 @@ These are accepted direction, not completed runtime claims:
 6. **Analyzer adapter: Fleet CPG engine.** An out-of-process Rust sidecar
    (`cpgd`, sibling Cargo workspace `engine/`) behind `internal/analyzer/cpg`;
    slices defined in
-   [`docs/plans/2026-09-05-fleet-cpg-engine-implementation.md`](docs/plans/2026-09-05-fleet-cpg-engine-implementation.md).
+   [Fleet CPG engine implementation (#41)](https://github.com/cercova-studios/swe-term/issues/41).
 
 Plans that touch these items must state whether they advance, defer, or conflict
 with the refactor. Conflicts require an explicit architecture decision.

@@ -15,7 +15,7 @@ distiller <url> -o webpage.md
 
 Plans and historical validation belong to the
 [development archive](../../docs/README.md#designated-development-archive).
-The [roadmap](../../docs/plans/distiller-roadmap.md) records development work;
+The [roadmap](https://github.com/cercova-studios/swe-term/issues/46) records development work;
 this document owns current pipeline and operating contracts.
 
 ## Design Principles

@@ -1,7 +1,7 @@
 //! Corpus measurement against a real, pinned checkout.
 //!
-//! Slice 1's done-condition in
-//! `docs/plans/2026-09-05-fleet-cpg-engine-implementation.md` requires the
+//! Slice 1's done-condition in the Fleet CPG engine plan
+//! (https://github.com/cercova-studios/swe-term/issues/41) requires the
 //! engine to reproduce the counts recorded by the validated Python spike on
 //! the pinned zod revision, "or document every divergence with a reason".
 //! The unit tests in `src/lib.rs` cover lowering primitives on synthetic
