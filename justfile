@@ -82,9 +82,26 @@ agents-check:
 fetch:
     jj git fetch
 
-# Push bookmarks (bottom to top) and open/update a GitHub stack against trunk `dev`.
-# usage: just stack layer1 layer2
-stack +bookmarks:
+# Push bookmarks and open pull requests against trunk `main`.
+# One bookmark opens a plain PR titled from its commit description; several
+# (bottom to top) form a GitHub stack. Re-running updates what exists.
+# usage: just pr feat/x        just pr layer1 layer2
+pr +bookmarks:
+    #!/usr/bin/env sh
+    set -eu
     for b in {{bookmarks}}; do jj --no-pager git push --bookmark "$b"; done
-    gh stack link --base dev --open {{bookmarks}}
+    set -- {{bookmarks}}
+    if [ "$#" -gt 1 ]; then exec gh stack link --base main --open "$@"; fi
+    if gh pr view "$1" --json url --jq .url 2>/dev/null; then exit 0; fi
+    desc=$(jj --no-pager log -r "$1" --no-graph -T description)
+    gh pr create --base main --head "$1" \
+        --title "$(printf '%s\n' "$desc" | head -n 1)" \
+        --body "$(printf '%s\n' "$desc" | tail -n +3)"
+
+experiment-validate-all:
+    go run ./cmd/experimentctl list | cut -f1 | while read -r id; do go run ./cmd/experimentctl validate "$id"; done
+
+# drift reports but does not fail (see `drift` above).
+# The merge gate: CI runs exactly this. Run it before `just pr`.
+ci: vet test agents-check experiment-validate-all drift
 

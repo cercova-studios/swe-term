@@ -1,8 +1,8 @@
 # Contributing
 
-`just` is the command surface. Jujutsu (`jj`) is the VCS. Pull requests are stacked with `gh stack link` against trunk **`dev`**.
+`just` is the command surface. Jujutsu (`jj`) is the VCS. Development is trunk-based: **`main`** is the only long-lived branch, and every change reaches it as a short-lived pull request that passes CI.
 
-Do not use raw `git`, `gh pr create`, or `gh stack init` / `add` / `submit`. Those fight colocated jj.
+Do not use raw `git`, raw `gh pr create`, or `gh stack init` / `add` / `submit`. Those fight colocated jj; `just pr` wraps what is needed.
 
 ## Bootstrap
 
@@ -43,14 +43,18 @@ jj config set --user user.email "you@example.com"
 
 ```sh
 just fetch
-jj new dev@origin
+jj new main@origin
 # edit
 jj diff
-just test
-just vet
+just ci
 jj commit -m "why this change exists"
 jj bookmark create feat/short-name -r @-
+just pr feat/short-name
 ```
+
+Keep a change small enough to review and merge within a day. Unfinished
+behavior lands disabled or unreachable rather than waiting on a long-lived
+branch.
 
 Bookmark the immutable commit (`@-` after `jj commit`), not the empty working copy (`@`).
 
@@ -64,12 +68,22 @@ before the work item closes. Paper discovery follows the
 [`swe-term-paper-discovery`](.agents/skills/swe-term-paper-discovery/SKILL.md)
 skill and publishes its packets to the wiki.
 
-## Stacked pull requests
+## Pull requests
 
-One concern per bookmark. Chain layers with `jj new`. List bookmarks **bottom to top**.
+`just pr feat/short-name` pushes the bookmark and opens a PR against `main`,
+titled from the commit description. Re-running it after new commits updates the
+existing PR.
+
+`main` is protected: a PR merges only when the `ci` check (`just ci` in
+`.github/workflows/ci.yml`) passes, and history stays linear (squash or rebase
+merge). Never force-push `main`.
+
+### Stacked pull requests
+
+Stack only when changes depend on each other. One concern per bookmark. Chain layers with `jj new`. List bookmarks **bottom to top**.
 
 ```sh
-jj new dev@origin
+jj new main@origin
 # layer 1
 jj commit -m "Add config merge denylist"
 jj bookmark create feat/config-denylist -r @-
@@ -78,26 +92,23 @@ jj bookmark create feat/config-denylist -r @-
 jj commit -m "Stream completion protocol in the TUI"
 jj bookmark create feat/tui-stream -r @-
 
-just stack feat/config-denylist feat/tui-stream
+just pr feat/config-denylist feat/tui-stream
 ```
 
-`just stack` pushes with `--allow-new` and runs `gh stack link --base dev --open`. A single-layer change still goes through `just stack`, never `gh pr create`.
-
+With more than one bookmark, `just pr` runs `gh stack link --base main --open`.
 To add layers later, pass the **full** bottom-to-top list (bookmark names and/or existing PR numbers):
 
 ```sh
-just stack feat/config-denylist feat/tui-stream feat/status-line
-# or: gh stack link --base dev --open 12 13 feat/status-line
+just pr feat/config-denylist feat/tui-stream feat/status-line
+# or: gh stack link --base main --open 12 13 feat/status-line
 ```
 
 After merge:
 
 ```sh
 just fetch
-jj rebase -d dev@origin
+jj rebase -d main@origin
 ```
-
-Do not force-push `dev`.
 
 ## Tests
 
@@ -111,10 +122,10 @@ Do not land helper, constructor, mapper, formatter, ranking, or string-snapshot 
 ## Anti-patterns
 
 - `git add` / `git commit` / `git push`
-- `gh pr create`
+- Raw `gh pr create` (use `just pr`)
 - `gh stack init` / `add` / `submit` (git-checkout workflow)
 - Bookmarking `@` while it is still the dirty working copy
-- Force-pushing `dev`
+- Long-lived feature or integration branches; force-pushing `main`
 - Treating the Nix flake as required, or mise as the Go version manager (Go lives in `go.mod`)
 
 ## Work items
