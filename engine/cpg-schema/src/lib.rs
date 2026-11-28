@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 1;
+/// v2: `Call.caller` is the enclosing `Def::key()` or `<file>::<module>`,
+/// not a bare name. v1 segments must not merge with v2.
+pub const SCHEMA_VERSION: u32 = 2;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResolutionTier {

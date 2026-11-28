@@ -92,7 +92,14 @@ fn agrees_with_recorded_spike_facts() {
         }
     }
 
-    let module_scoped = callers.get("<module>").copied().unwrap_or(0);
+    // Largest single caller node; before the file-scoping fix this was the
+    // shared bare "<module>" key holding 63.7% of all calls.
+    let module_scoped = callers
+        .iter()
+        .filter(|(k, _)| k.ends_with("::<module>"))
+        .map(|(_, c)| *c)
+        .max()
+        .unwrap_or(0);
 
     eprintln!("\n--- cpg-lowering-typescript vs recorded spike facts ---");
     eprintln!("corpus: {}", root.display());
@@ -116,7 +123,7 @@ fn agrees_with_recorded_spike_facts() {
     );
     eprintln!("  distinct caller keys: {}", callers.len());
     eprintln!(
-        "  calls attributed to the bare \"<module>\" key: {module_scoped} \
+        "  calls on the largest per-file module key: {module_scoped} \
          ({:.1}% of all calls)",
         100.0 * module_scoped as f64 / calls_total.max(1) as f64
     );

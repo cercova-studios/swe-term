@@ -253,6 +253,18 @@ building `cpg-derive`, or Phase 2's evidence does not transport to this
 engine.** It is a one-field change in the lowering and does not threaten
 merge keys.
 
+**Resolved 2026-11-27.** `Call.caller` is now the enclosing def's
+`Def::key()` (`file:name:line`), and module scope is `file::<module>`.
+`SCHEMA_VERSION` is now 2, so the store refuses to merge v1 segments that
+hold bare caller names. Re-measured on zod `5ff9566`: distinct caller keys
+went from 2,201 to 6,854. The largest caller node fell from 27,993 calls
+(63.7%) to 1,683 (3.8%). That node is the module scope of
+`v4/classic/tests/to-json-schema.test.ts`, whose top-level `test(...)`
+calls are expected there. Defs and calls are unchanged (10,765 / 43,964).
+The unit test `caller_identity_is_file_scoped` locks the property. Divergence
+1 (`variable_declarator`) is still an open owner decision. Inside a function,
+a local binding still becomes the caller of calls in its initializer.
+
 Still outstanding for Slice 1's done-condition: the incremental ==
 from-scratch differential suite over the phase1–3 commit chain, and the
 `fleet-cpg-engine-v1-baseline` wall-time/RSS measurement against the four
