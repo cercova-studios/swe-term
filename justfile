@@ -40,17 +40,20 @@ run *args:
     go run . {{args}}
 
 # Create and validate VCS-neutral research experiment specifications.
+# quote() shell-escapes the id before interpolation. The default shell is
+# `sh -c`, so an unquoted {{id}} is parsed by the shell before experimentctl
+# can reject it.
 experiment-new id:
-    go run ./cmd/experimentctl new {{id}}
+    go run ./cmd/experimentctl new {{quote(id)}}
 
 experiment-validate id:
-    go run ./cmd/experimentctl validate {{id}}
+    go run ./cmd/experimentctl validate {{quote(id)}}
 
 experiment-ready id:
-    go run ./cmd/experimentctl ready {{id}}
+    go run ./cmd/experimentctl ready {{quote(id)}}
 
 experiment-digest id:
-    go run ./cmd/experimentctl digest {{id}}
+    go run ./cmd/experimentctl digest {{quote(id)}}
 
 experiment-list:
     go run ./cmd/experimentctl list

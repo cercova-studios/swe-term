@@ -147,9 +147,10 @@ Hyperfine provides timing statistics only; it does not replace terminal,
 effect, artifact, or evidence-promotion records.
 
 The directory digest binds sorted relative paths, executable bits, file sizes,
-and streamed file contents. Symlinks and non-regular files fail closed so a
-fixture cannot escape its declared tree. `experiment-ready` recomputes this
-digest for `directory` sources.
+and streamed file contents of regular files. Empty directories are not part of
+the digest. Symlinks and non-regular files fail closed, including a source root
+that is itself a symlink, so a fixture cannot escape its declared tree.
+`experiment-ready` recomputes this digest for `directory` sources.
 
 ## Isolation rules
 
