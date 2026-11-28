@@ -882,6 +882,7 @@ fn line_end<'a>(
 fn hyphen_line_link(
     layout: &Layout,
     runs: &BTreeMap<usize, Vec<Part>>,
+    cuts: &[Option<f32>],
     pred: usize,
     next: usize,
 ) -> bool {
@@ -903,7 +904,24 @@ fn hyphen_line_link(
     if (left.size - right.size).abs() > left.size.min(right.size) * 0.2 {
         return false;
     }
-    if (right.x - origin.x).abs() > origin.size.max(1.) * 0.8 {
+    let same_column = if let Some(cut) = cuts.get(left.page.wrapping_sub(1)).copied().flatten() {
+        let side = |span: &Span| {
+            if span.right < cut {
+                Some(false)
+            } else if span.x > cut {
+                Some(true)
+            } else {
+                None
+            }
+        };
+        matches!(
+            (side(origin), side(left), side(right)),
+            (Some(a), Some(b), Some(c)) if a == b && b == c
+        ) && right.x <= left.x + size * 0.5
+    } else {
+        (right.x - origin.x).abs() <= origin.size.max(right.size).max(1.) * 1.5
+    };
+    if !same_column {
         return false;
     }
     let mut probe = left.text.clone();
@@ -927,14 +945,23 @@ fn restore_omitted_hyphen_lines(
         })
         .map(|part| part.id)
         .collect();
+    let owned_pages: BTreeSet<usize> = present
+        .iter()
+        .filter_map(|id| layout.spans.get(*id).map(|span| span.page))
+        .collect();
     let missing: Vec<usize> = runs
         .keys()
         .copied()
-        .filter(|id| !present.contains(id))
+        .filter(|id| {
+            !present.contains(id)
+                && line_end(layout, runs, *id, false)
+                    .is_some_and(|span| owned_pages.contains(&span.page))
+        })
         .collect();
     if missing.is_empty() {
         return;
     }
+    let cuts = page_cuts(layout);
     let nodes: Vec<usize> = present
         .iter()
         .copied()
@@ -947,7 +974,7 @@ fn restore_omitted_hyphen_lines(
         let preds: Vec<usize> = nodes
             .iter()
             .copied()
-            .filter(|&pred| pred != next && hyphen_line_link(layout, runs, pred, next))
+            .filter(|&pred| pred != next && hyphen_line_link(layout, runs, &cuts, pred, next))
             .collect();
         let [pred] = preds[..] else {
             return;
@@ -1064,12 +1091,28 @@ fn validate_selection(
             .and_then(|p| p.last())
             .map_or(part.id, |p| p.id)
     };
-    let boundary = |a: &Part, b: &Part, continuation: bool, diagnostics: &mut Vec<String>| {
+    let cuts = page_cuts(layout);
+    let boundary = |a: &Part, b: &Part, continuation: bool, prose: bool, diagnostics: &mut Vec<String>| {
         let left = tail(a);
         let right = runs
             .get(&b.id)
             .and_then(|p| p.first())
             .map_or(b.id, |p| p.id);
+        if prose
+            && layout
+                .spans
+                .get(left)
+                .zip(layout.spans.get(right))
+                .is_some_and(|(left, right)| opposite_column_band(&cuts, left, right))
+            && diagnostics.len() < 16
+        {
+            diagnostics.push(format!(
+                "{}Selectable IDs {} and {} join opposite sides of the same-baseline gutter (source {left} -> {right}). Finish one column before the other",
+                if continuation { "Continuation boundary: " } else { "" },
+                a.id,
+                b.id
+            ));
+        }
         if let Err(error) = run_text(
             layout,
             &[
@@ -1107,8 +1150,9 @@ fn validate_selection(
                     }
                 }
             }
+            let prose = matches!(block.kind.as_str(), "p" | "quote" | "li");
             for pair in parts.windows(2) {
-                boundary(&pair[0], &pair[1], false, &mut diagnostics);
+                boundary(&pair[0], &pair[1], false, prose, &mut diagnostics);
             }
         }
         if block.continues {
@@ -1116,7 +1160,13 @@ fn validate_selection(
                 .and_then(|p| p.parts.last())
                 .zip(block.parts.first())
             {
-                boundary(a, b, true, &mut diagnostics);
+                boundary(
+                    a,
+                    b,
+                    true,
+                    matches!(block.kind.as_str(), "p" | "quote" | "li"),
+                    &mut diagnostics,
+                );
             }
         }
         if matches!(block.kind.as_str(), "p" | "quote" | "li") {
@@ -1175,6 +1225,208 @@ fn same_column(left: f32, right: f32, candidate: &Span, cut: Option<f32>) -> boo
             true
         }
     })
+}
+
+fn page_cuts(layout: &Layout) -> Vec<Option<f32>> {
+    let mut geometry = vec![Vec::new(); layout.pages.len()];
+    for span in layout
+        .spans
+        .iter()
+        .filter(|span| !span.clipped && !furniture_allowed(layout, span))
+    {
+        if span.page == 0 || span.page > geometry.len() {
+            continue;
+        }
+        geometry[span.page - 1].push((span.x as f64, span.right as f64, span.size as f64));
+    }
+    geometry
+        .iter()
+        .map(|spans| column_cut(spans).map(|cut| cut as f32))
+        .collect()
+}
+
+fn column_side(span: &Span, cut: f32) -> Option<bool> {
+    if span.right < cut {
+        Some(false)
+    } else if span.x > cut {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn opposite_column_band(cuts: &[Option<f32>], left: &Span, right: &Span) -> bool {
+    if left.page != right.page || left.page == 0 || left.page > cuts.len() {
+        return false;
+    }
+    let Some(cut) = cuts[left.page - 1] else {
+        return false;
+    };
+    match (column_side(left, cut), column_side(right, cut)) {
+        (Some(a), Some(b)) if a != b => {
+            (left.y - right.y).abs() <= left.size.max(right.size).max(1.) * 1.5
+        }
+        _ => false,
+    }
+}
+
+fn inferred_join(layout: &Layout, cuts: &[Option<f32>], tail: &Span, head: &Span) -> String {
+    let probe = |join: &str| {
+        run_text(
+            layout,
+            &[
+                Part {
+                    id: tail.id,
+                    join: join.into(),
+                },
+                Part {
+                    id: head.id,
+                    join: "none".into(),
+                },
+            ],
+        )
+        .is_ok()
+    };
+    if tail.text.ends_with('-') && !opposite_column_band(cuts, tail, head) && probe("dehyphen") {
+        "dehyphen".into()
+    } else if probe("space") {
+        "space".into()
+    } else {
+        "none".into()
+    }
+}
+
+fn unweave_same_baseline_columns(
+    layout: &Layout,
+    result: &mut Reconstruction,
+    runs: &BTreeMap<usize, Vec<Part>>,
+) {
+    let cuts = page_cuts(layout);
+    let original = std::mem::take(&mut result.blocks);
+    let mut blocks = Vec::with_capacity(original.len());
+    for block in original {
+        let prose = matches!(block.kind.as_str(), "p" | "quote" | "li") && block.parts.len() >= 2;
+        let edges = prose.then(|| {
+            block
+                .parts
+                .iter()
+                .map(|part| {
+                    let head = line_end(layout, runs, part.id, false)?;
+                    let tail = line_end(layout, runs, part.id, true)?;
+                    let cut = cuts.get(head.page.wrapping_sub(1)).copied().flatten()?;
+                    if head.page != tail.page {
+                        return None;
+                    }
+                    if native_region(layout, part.id)
+                        .is_some_and(|region| region.bounds[0] < cut && region.bounds[2] > cut)
+                    {
+                        return None;
+                    }
+                    let side = if furniture_allowed(layout, head) && furniture_allowed(layout, tail)
+                    {
+                        None
+                    } else {
+                        let side = column_side(head, cut)?;
+                        if column_side(tail, cut) != Some(side) {
+                            return None;
+                        }
+                        Some(side)
+                    };
+                    Some((side, head.id, tail.id))
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        let Some(Some(edges)) = edges else {
+            blocks.push(block);
+            continue;
+        };
+        let woven = edges.windows(2).any(|pair| {
+            pair[0].0.is_some()
+                && pair[0].0 != pair[1].0
+                && opposite_column_band(
+                    &cuts,
+                    &layout.spans[pair[0].2],
+                    &layout.spans[pair[1].1],
+                )
+        });
+        let scrambled = [Some(false), Some(true)].into_iter().any(|side| {
+            let seq: Vec<_> = edges
+                .iter()
+                .enumerate()
+                .filter(|(_, edge)| edge.0 == side)
+                .map(|(index, _)| index)
+                .collect();
+            seq.windows(2).any(|pair| {
+                let prev = &layout.spans[edges[pair[0]].1];
+                let next = &layout.spans[edges[pair[1]].1];
+                let size = prev.size.max(1.);
+                next.y > prev.y + size * 0.4
+                    || ((next.y - prev.y).abs() <= size * 0.4 && next.x + size * 0.2 < prev.x)
+            })
+        });
+        let indexes = |seat: Option<bool>| {
+            edges
+                .iter()
+                .enumerate()
+                .filter(|(_, edge)| edge.0 == seat)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        };
+        let left = indexes(Some(false));
+        let right = indexes(Some(true));
+        let furniture = indexes(None);
+        if !woven
+            || scrambled
+            || left.is_empty()
+            || right.is_empty()
+            || left.len() + right.len() + furniture.len() != block.parts.len()
+        {
+            blocks.push(block);
+            continue;
+        }
+        let old = block.parts.clone();
+        let segment = |indexes: &[usize]| {
+            let mut parts: Vec<_> = indexes.iter().map(|&index| old[index].clone()).collect();
+            for index in 0..parts.len().saturating_sub(1) {
+                let kept = old.windows(2).any(|pair| {
+                    pair[0].id == parts[index].id && pair[1].id == parts[index + 1].id
+                });
+                if kept {
+                    continue;
+                }
+                let tail = &layout.spans[edges[indexes[index]].2];
+                let head = &layout.spans[edges[indexes[index + 1]].1];
+                parts[index].join = inferred_join(layout, &cuts, tail, head);
+            }
+            parts
+        };
+        eprintln!(
+            "PDF geometry: read the left column before the right after span {} then {}",
+            old[left[0]].id,
+            old[right[0]].id
+        );
+        let mut left_block = block.clone();
+        left_block.parts = segment(&left);
+        blocks.push(left_block);
+        let mut right_block = block.clone();
+        right_block.parts = segment(&right);
+        right_block.continues = false;
+        right_block.images.clear();
+        right_block.reference = None;
+        blocks.push(right_block);
+        if !furniture.is_empty() {
+            blocks.push(Block {
+                kind: "furniture".into(),
+                parts: furniture.iter().map(|&index| old[index].clone()).collect(),
+                level: 0,
+                continues: false,
+                images: Vec::new(),
+                rows: Vec::new(),
+                reference: None,
+            });
+        }
+    }
+    result.blocks = blocks;
 }
 
 fn column_hints(input: &serde_json::Value) -> Vec<serde_json::Value> {
@@ -1730,6 +1982,7 @@ fn furniture_allowed(layout: &Layout, span: &Span) -> bool {
             .all(repeated)
 }
 fn validate(layout: &Layout, result: &Reconstruction, first: usize, last: usize) -> Result<()> {
+    let cuts = page_cuts(layout);
     let mut seen = BTreeSet::new();
     let mut images = BTreeSet::new();
     let mut graphics = BTreeSet::new();
@@ -1814,6 +2067,20 @@ fn validate(layout: &Layout, result: &Reconstruction, first: usize, last: usize)
                 ensure!(parts.iter().all(|p| p.join == "none"), "Visual source parts require join:none; their typography comes from native rendering");
             } else {
                 run_text(layout, parts)?;
+            }
+            if matches!(block.kind.as_str(), "p" | "quote" | "li") {
+                for pair in parts.windows(2) {
+                    let left = &layout.spans[pair[0].id];
+                    let right = &layout.spans[pair[1].id];
+                    ensure!(
+                        !opposite_column_band(&cuts, left, right),
+                        "Spans {} ({:?}) and {} ({:?}) are on opposite sides of the same-baseline gutter. Finish one column before the other",
+                        left.id,
+                        left.text,
+                        right.id,
+                        right.text
+                    );
+                }
             }
             for part in parts {
                 let id = part.id;
@@ -3155,6 +3422,7 @@ pub(crate) async fn reconstruct(layout: &Layout, directory: &Path) -> Result<Str
         let result: Reconstruction = if path.exists() {
             let mut result = serde_json::from_slice(&fs::read(&path)?)?;
             restore_omitted_callouts(layout, &mut result);
+            unweave_same_baseline_columns(layout, &mut result, &BTreeMap::new());
             validate(layout, &result, first, last).context("Cached reconstruction is invalid")?;
             normalize(layout, &mut result)?;
             validate(layout, &result, first, last)?;
@@ -3203,10 +3471,12 @@ pub(crate) async fn reconstruct(layout: &Layout, directory: &Path) -> Result<Str
                 let check = (|| -> Result<()> {
                     if !runs.is_empty() {
                         restore_omitted_hyphen_lines(layout, &mut candidate, &runs);
+                        unweave_same_baseline_columns(layout, &mut candidate, &runs);
                         validate_selection(layout, &candidate, &input, &runs)?;
                     }
                     expand_runs(&mut candidate, &runs)?;
                     restore_omitted_callouts(layout, &mut candidate);
+                    unweave_same_baseline_columns(layout, &mut candidate, &BTreeMap::new());
                     validate(layout, &candidate, first, last)?;
                     normalize(layout, &mut candidate)?;
                     validate(layout, &candidate, first, last)?;
@@ -3424,10 +3694,12 @@ pub(crate) async fn reconstruct(layout: &Layout, directory: &Path) -> Result<Str
                     match parsed.and_then(|mut result| {
                         if !runs.is_empty() {
                             restore_omitted_hyphen_lines(layout, &mut result, &runs);
+                            unweave_same_baseline_columns(layout, &mut result, &runs);
                             validate_selection(layout, &result, &input, &runs)?;
                         }
                         expand_runs(&mut result, &runs)?;
                         restore_omitted_callouts(layout, &mut result);
+                        unweave_same_baseline_columns(layout, &mut result, &BTreeMap::new());
                         validate(layout, &result, first, last).with_context(|| {
                             let ids = result
                                 .blocks
@@ -5239,13 +5511,14 @@ mod tests {
         let mut layout = fixture();
         layout.spans = serde_json::from_value(serde_json::json!([
             {"id":0,"page":1,"x":300,"right":360,"y":700,"size":10,"text":"al-","hyphen":false},
-            {"id":1,"page":1,"x":300,"right":340,"y":688,"size":10,"text":"de-","hyphen":false},
-            {"id":2,"page":1,"x":300,"right":360,"y":676,"size":10,"text":"enough","hyphen":false},
-            {"id":3,"page":1,"x":72,"right":140,"y":700,"size":10,"text":"Left","hyphen":false}
+            {"id":1,"page":1,"x":290,"right":340,"y":688,"size":10,"text":"de-","hyphen":false},
+            {"id":2,"page":1,"x":290,"right":360,"y":676,"size":10,"text":"enough","hyphen":false},
+            {"id":3,"page":1,"x":72,"right":140,"y":700,"size":10,"text":"Left","hyphen":false},
+            {"id":4,"page":2,"x":300,"right":360,"y":700,"size":10,"text":"other-","hyphen":false}
         ]))
         .unwrap();
         let line = |id| vec![Part { id, join: "none".into() }];
-        let runs = BTreeMap::from([(0, line(0)), (1, line(1)), (2, line(2))]);
+        let runs = BTreeMap::from([(0, line(0)), (1, line(1)), (2, line(2)), (4, line(4))]);
         let input = serde_json::json!({"spans":[
             {"id":0,"text":"al-"},{"id":1,"text":"low"},{"id":2,"text":"enough"},{"id":3,"text":"Left"}
         ]});
@@ -5270,6 +5543,93 @@ mod tests {
         restore_omitted_hyphen_lines(&layout, &mut unrelated, &runs);
         assert_eq!(unrelated.blocks[0].parts.len(), 2);
         assert!(validate_selection(&layout, &unrelated, &input, &runs).is_err());
+    }
+    #[test]
+    fn same_baseline_column_crossing_is_rejected_and_a_column_switch_is_kept() {
+        let mut layout = fixture();
+        let mut spans = Vec::new();
+        for i in 0..8 {
+            let y = 700. - i as f64 * 12.;
+            spans.push(serde_json::json!({"id":i,"page":1,"x":72,"right":200,"y":y,"size":10,"text":format!("L{i}"),"hyphen":false}));
+        }
+        for i in 0..8 {
+            let y = 700. - i as f64 * 12.;
+            spans.push(serde_json::json!({"id":i+8,"page":1,"x":320,"right":480,"y":y,"size":10,"text":format!("R{i}"),"hyphen":false}));
+        }
+        layout.spans = serde_json::from_value(serde_json::json!(spans)).unwrap();
+        let parts = |ids: &[usize]| {
+            ids.iter()
+                .enumerate()
+                .map(|(n, id)| {
+                    serde_json::json!({"id":id,"join":if n+1==ids.len(){"none"}else{"space"}})
+                })
+                .collect::<Vec<_>>()
+        };
+        let plan = |ids: &[usize]| Reconstruction {
+            blocks: vec![Block {
+                kind: "p".into(),
+                parts: serde_json::from_value(serde_json::json!(parts(ids))).unwrap(),
+                level: 0,
+                continues: false,
+                images: Vec::new(),
+                rows: Vec::new(),
+                reference: None,
+            }],
+        };
+        let woven: Vec<_> = (0..8).flat_map(|i| [i, i + 8]).collect();
+        let error = validate(&layout, &plan(&woven), 1, 1).unwrap_err().to_string();
+        assert!(error.contains("same-baseline gutter"), "{error}");
+        let switched: Vec<_> = (0..8).chain(8..16).collect();
+        validate(&layout, &plan(&switched), 1, 1).unwrap();
+    }
+    #[test]
+    fn same_baseline_weave_is_read_column_by_column_and_a_scrambled_side_stays() {
+        let mut layout = fixture();
+        let mut spans = Vec::new();
+        for i in 0..8 {
+            let y = 700. - i as f64 * 12.;
+            spans.push(serde_json::json!({"id":i,"page":1,"x":72,"right":200,"y":y,"size":10,"text":format!("L{i}"),"hyphen":false}));
+        }
+        for i in 0..8 {
+            let y = 700. - i as f64 * 12.;
+            spans.push(serde_json::json!({"id":i+8,"page":1,"x":320,"right":480,"y":y,"size":10,"text":format!("R{i}"),"hyphen":false}));
+        }
+        layout.spans = serde_json::from_value(serde_json::json!(spans)).unwrap();
+        let plan = |ids: &[usize]| Reconstruction {
+            blocks: vec![Block {
+                kind: "p".into(),
+                parts: ids
+                    .iter()
+                    .enumerate()
+                    .map(|(n, id)| Part {
+                        id: *id,
+                        join: if n + 1 == ids.len() { "none" } else { "space" }.into(),
+                    })
+                    .collect(),
+                level: 0,
+                continues: false,
+                images: Vec::new(),
+                rows: Vec::new(),
+                reference: None,
+            }],
+        };
+        let woven: Vec<_> = (0..8).flat_map(|i| [i, i + 8]).collect();
+        let mut ordered = plan(&woven);
+        unweave_same_baseline_columns(&layout, &mut ordered, &BTreeMap::new());
+        let left: Vec<_> = ordered.blocks[0].parts.iter().map(|part| part.id).collect();
+        let right: Vec<_> = ordered.blocks[1].parts.iter().map(|part| part.id).collect();
+        assert_eq!(left, (0..8).collect::<Vec<_>>());
+        assert_eq!(right, (8..16).collect::<Vec<_>>());
+        assert!(!ordered.blocks[1].continues);
+        validate(&layout, &ordered, 1, 1).unwrap();
+        let mut scrambled_ids = woven.clone();
+        scrambled_ids.swap(1, 3);
+        let before = scrambled_ids.clone();
+        let mut scrambled = plan(&scrambled_ids);
+        unweave_same_baseline_columns(&layout, &mut scrambled, &BTreeMap::new());
+        let after: Vec<_> = scrambled.blocks[0].parts.iter().map(|part| part.id).collect();
+        assert_eq!(after, before);
+        assert!(validate(&layout, &scrambled, 1, 1).is_err());
     }
     #[test]
     fn continuation_preserves_words_across_pages_and_tables_keep_cells() {
