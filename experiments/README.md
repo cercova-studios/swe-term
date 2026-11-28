@@ -5,6 +5,9 @@ agent-harness mechanisms. It separates experimental intent from execution
 infrastructure so an agent can reproduce a paper claim without inventing a
 workspace layout, evidence format, or promotion process.
 
+Use the [swe-term-experiments skill](../.agents/skills/swe-term-experiments/SKILL.md)
+to preregister a study, publish reviewed evidence, or tear down a run.
+
 The research portfolio lives in
 [`docs/plans/2026-08-27-harness-hypothesis-experiments.md`](../docs/plans/2026-08-27-harness-hypothesis-experiments.md).
 The infrastructure design lives in

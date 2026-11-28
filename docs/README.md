@@ -19,6 +19,10 @@ and [contributor operations](../CONTRIBUTING.md).
 
 ## Designated development archive
 
+The [project wiki](https://github.com/cercova-studios/swe-term/wiki) holds
+long-form rationale and research. Use the [swe-term-wiki skill](../.agents/skills/swe-term-wiki/SKILL.md)
+to find prior decisions during development and review or publish an authorized update.
+
 The following existing paths are the project's development archive. Keeping their
 paths preserves frozen design references and research-change gates. Records may
 contain active plans or completed history; read each record's date and status.
