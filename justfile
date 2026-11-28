@@ -71,6 +71,14 @@ drift-strict:
 drift-accept:
     go run ./cmd/drift -update
 
+# Render .agents/agents/*.md into Claude Code, Codex, OpenCode and Copilot CLI agent files.
+agents:
+    python3 scripts/agents.py
+
+# Fail if a rendered agent file is missing, hand-edited or orphaned.
+agents-check:
+    python3 scripts/agents.py --check
+
 fetch:
     jj git fetch
 
