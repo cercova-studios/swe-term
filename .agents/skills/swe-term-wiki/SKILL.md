@@ -6,8 +6,8 @@ description: Uses and maintains the swe-term GitHub Wiki during development and 
 <objective>
 Make project rationale and research easy to find from the code and reviews
 that use them. Keep current requirements governed by
-[ARCHITECTURE.md](../../../ARCHITECTURE.md) and the
-[documentation index](../../../docs/README.md#current-contracts).
+[ARCHITECTURE.md](../../../ARCHITECTURE.md) and
+[CONTRIBUTING.md](../../../CONTRIBUTING.md).
 </objective>
 
 <quick_start>

@@ -13,8 +13,8 @@ Primary contract:
 distiller <url> -o webpage.md
 ```
 
-Plans and historical validation belong to the
-[development archive](../../docs/README.md#designated-development-archive).
+Plans belong on GitHub issues; historical validation belongs in the
+[project wiki](https://github.com/cercova-studios/swe-term/wiki).
 The [roadmap](https://github.com/cercova-studios/swe-term/issues/46) records development work;
 this document owns current pipeline and operating contracts.
 
