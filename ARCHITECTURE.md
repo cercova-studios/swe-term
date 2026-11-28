@@ -261,7 +261,8 @@ may refine their representation without weakening Sections 6 or 10.
   the first such adapter (target; not yet implemented): a code property graph
   engine producing a materialized context packet per PR, out-of-process
   behind `internal/analyzer/cpg`. Evidence for its design is preregistered
-  `benchmark` experiments curated under `experiments/evidence/fleet-cpg-*`;
+  `benchmark` experiments, each with its evidence and reproduction steps on its
+  [`[Experiment] fleet-cpg-*` issue](https://github.com/cercova-studios/swe-term/issues?q=label%3Aexperiment+fleet-cpg);
   the implementation plan is
   [Fleet CPG engine implementation (#41)](https://github.com/cercova-studios/swe-term/issues/41).
   An adapter of this kind must refuse to merge a diff overlay against a base
@@ -339,14 +340,16 @@ These are non-negotiable and require mechanical enforcement or tests:
   extension point in Section 9 — e.g. an analyzer/enrichment adapter — earns
   evidence before it has code. The Fleet CPG engine's nine curated bundles,
   on their [`[Experiment] fleet-cpg-*` issues](https://github.com/cercova-studios/swe-term/issues?q=label%3Aexperiment), are the
-  first `benchmark` evidence promoted under this contract.
+  first `benchmark` evidence recorded under this contract. Each bundle still
+  says acceptance is pending; recording them here is not the human promotion
+  decision in [`experiments/README.md`](experiments/README.md).
 - Paper-backed hypotheses enter that contract through the mechanism-first
   discovery, source fallback, signal/noise triage, and selection workflow in
   the [`swe-term-paper-discovery`](.agents/skills/swe-term-paper-discovery/SKILL.md)
   skill. Discovery
   may propose an experiment; it cannot promote a claim into architecture.
 - Architectural drift is sensed continuously by [`cmd/drift`](cmd/drift)
-  against [`docs/reports/drift-baseline.json`](docs/reports/drift-baseline.json).
+  against [`cmd/drift/baseline.json`](cmd/drift/baseline.json).
   It is a **ratchet, not a threshold**: it blocks new or worsened values rather
   than enforcing an absolute target. Re-baselining is therefore a deliberate,
   justified act, never a way to clear a red signal. Every baseline move must
@@ -382,10 +385,12 @@ These are accepted direction, not completed runtime claims:
 5. **Architecture path migration.** Root `ARCHITECTURE.md` is now authoritative;
    the old `docs/core/ARCHITECTURE.md` path remains a temporary compatibility
    pointer.
-6. **Analyzer adapter: Fleet CPG engine.** An out-of-process Rust sidecar
-   (`cpgd`, sibling Cargo workspace `engine/`) behind `internal/analyzer/cpg`;
-   slices defined in
+6. **Analyzer adapter: Fleet CPG engine (proposed, not accepted).** An
+   out-of-process Rust sidecar (`cpgd`, sibling Cargo workspace `engine/`)
+   behind `internal/analyzer/cpg`; slices defined in
    [Fleet CPG engine implementation (#41)](https://github.com/cercova-studios/swe-term/issues/41).
+   The plan and the nine evidence bundles remain `acceptance pending`. This
+   item is the direction under test, not a promoted architecture decision.
 
 Plans that touch these items must state whether they advance, defer, or conflict
 with the refactor. Conflicts require an explicit architecture decision.
