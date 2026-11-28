@@ -319,10 +319,12 @@ to keep a file.
 - Prefer agent-facing UX through `swe-term` / `st`; keep extension CLIs as thin spawn/debug contracts, not parallel product CLIs.
 - When simplifying extensions (e.g. `distiller`), pare complexity without dropping functionality and lock behavior with regression tests — only the fail-closed or journey tests above, not helper suites.
 - Avoid cloud-vendor lock-in: prefer pluggable, cloud-agnostic backends that swap across GCP, AWS, Cloudflare, Modal, and turbopuffer for deployment, storage, and search/vector layers.
+- Stay model- and vendor-agnostic in the harness core. `openai-go` and the Responses API stay inside a provider adapter; core talks to the `Provider` port.
+- Keep the TUI a minimal streaming thread in the prime-agent / oh-my-pi style: markdown in both the TUI and one-shot mode, slash commands as typeahead (not a static list), no `you` / `assistant` role labels, and `/config` prints the resolved TOML tagged `[user]` or `[project]`.
 - When evaluating other agent frameworks, produce thorough, candid paired "deep dive" + "critique" pages in the project wiki ("don't hold back") and validate them against the local reference checkouts before finalizing.
 
 ## Learned Workspace Facts
-- `swe-term` is a Go-based terminal/TUI SWE-agent harness intended to be invoked as `swe-term` or `st`; the primary design doc is the root `ARCHITECTURE.md`, with the wiki's Go-Harness-Design-Rationale page as long-form rationale, and the wiki's Framework-Comparison and Harness-Verdicts pages hold the comparative analyses of other agent frameworks (Claude Code, Codex, flue, pi-mono, deepagents).
-- Local reference checkouts of comparison frameworks live at the repo root and are gitignored: `flue/`, `pi-mono/`, `codex/`, `claude-code/`, `claw-code/`, `deepagents/`. Consult these when enriching framework docs.
+- `swe-term` is a Go-based terminal/TUI SWE-agent harness invoked as `swe-term` or `st`. The architecture contract is root `ARCHITECTURE.md`; the wiki's Go-Harness-Design-Rationale page is the long-form rationale. Comparative framework deep-dives and critiques are the wiki's Framework-Comparison and Harness-Verdicts pages.
+- Local reference checkouts of comparison frameworks live at the repo root and are gitignored. Consult them when enriching framework docs: `flue/`, `pi/`, `codex/`, `claude-code/`, `deepagents/`, `deepseek-harness/`, `oh-my-pi/`, `opencode/`, `prime-agent/`.
 - The harness wraps services as extensions under `extensions/`; `extensions/distiller/` is a Rust URL→markdown extractor sidecar (thin CLI for Go spawn/debug; generated outputs are gitignored).
 - VCS is colocated Jujutsu; the single trunk is `main` on `github.com/cercova-studios/swe-term`. Changes land as short-lived PRs opened with `just pr`.
