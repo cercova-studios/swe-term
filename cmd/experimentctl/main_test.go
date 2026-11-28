@@ -120,7 +120,7 @@ func TestNewExperimentProducesValidDraftAndBlocksPrematureRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"manifest.json", "README.md", "FIXTURES.md"} {
+	for _, name := range []string{"manifest.json", "FIXTURES.md"} {
 		source := filepath.Join(projectRoot, "experiments", "templates", name)
 		target := filepath.Join(root, "experiments", "templates", name)
 		copyTestFile(t, source, target)
@@ -191,6 +191,96 @@ func TestDirectoryDigestBindsRelativePaths(t *testing.T) {
 	}
 	if before == after {
 		t.Fatal("directory digest must change when a fixture path changes")
+	}
+}
+
+func TestEvaluatorCommandRejectsEmptyArg(t *testing.T) {
+	m := validReadyManifest("test-experiment")
+	m.Evaluator.Kind = "command"
+	m.Evaluator.Command = []string{""}
+	errs := validateManifest(m, "test-experiment", true)
+	if !hasErrorContaining(errs, "evaluator.command[0] must not be empty") {
+		t.Fatalf("expected empty evaluator command rejection, got %v", errs)
+	}
+}
+
+func TestManifestPresenceRequiresModelObject(t *testing.T) {
+	root := t.TempDir()
+	id := "test-experiment"
+	m := validReadyManifest(id)
+	content, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generic map[string]any
+	if err := json.Unmarshal(content, &generic); err != nil {
+		t.Fatal(err)
+	}
+	delete(generic, "model")
+	encoded, err := json.Marshal(generic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "experiments", "specs", id, "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errs := validateExperiment(root, id, true)
+	if !hasErrorContaining(errs, "model is required") {
+		t.Fatalf("expected missing model key rejection, got %v", errs)
+	}
+}
+
+func TestDigestRejectsSymlinkRootAndEntry(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "ok.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := digestDirectory(root); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected a symlink entry to fail closed, got %v", err)
+	}
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	real := t.TempDir()
+	if err := os.WriteFile(filepath.Join(real, "ok.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, linked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := digestDirectory(linked); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected a symlinked root to fail closed, got %v", err)
+	}
+}
+
+func TestEmptyDirectoryDoesNotChangeDigest(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "ok.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := digestDirectory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	after, err := digestDirectory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Fatal("empty directories are not part of the fixture digest")
 	}
 }
 

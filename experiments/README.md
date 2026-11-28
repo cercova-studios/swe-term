@@ -46,20 +46,25 @@ experiments/
   schema/
     manifest.schema.json       # portable machine-readable contract
   templates/
-    README.md                  # preregistration/report template
     manifest.json
     FIXTURES.md
   specs/
     <experiment-id>/
-      README.md
       manifest.json
       fixtures/
         README.md
   runs/
     <experiment-id>/<run-id>/  # raw append-only output; ignored by Git
   evidence/
-    <experiment-id>/           # reviewed, redacted, publishable evidence
+    <experiment-id>/           # reviewed, machine-read evidence (summaries, receipts)
 ```
+
+The prose lives on the experiment's GitHub issue, titled `[Experiment] <id>` and
+labeled `experiment`. Its artifacts are `spec.md` (hypothesis, design and
+preregistration; template in the
+[`swe-term-experiments`](../.agents/skills/swe-term-experiments/templates/spec.md)
+skill), `results.md` and `evidence.md` (the reviewed write-up). The manifest
+and fixture digests stay in the repository because the gates read them.
 
 Specifications are reviewed inputs. Raw runs are local working data. Evidence
 is a deliberate promotion of selected results after secret scanning and human
@@ -142,9 +147,10 @@ Hyperfine provides timing statistics only; it does not replace terminal,
 effect, artifact, or evidence-promotion records.
 
 The directory digest binds sorted relative paths, executable bits, file sizes,
-and streamed file contents. Symlinks and non-regular files fail closed so a
-fixture cannot escape its declared tree. `experiment-ready` recomputes this
-digest for `directory` sources.
+and streamed file contents of regular files. Empty directories are not part of
+the digest. Symlinks and non-regular files fail closed, including a source root
+that is itself a symlink, so a fixture cannot escape its declared tree.
+`experiment-ready` recomputes this digest for `directory` sources.
 
 ## Isolation rules
 

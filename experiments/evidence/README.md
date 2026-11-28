@@ -4,11 +4,16 @@ Each experiment may add a directory here only after reviewing raw runs for
 secrets, proprietary data, incomplete terminal states, and misleading aggregate
 metrics.
 
-A publishable bundle should contain:
+A publishable bundle has two parts. This directory holds the machine-read
+part:
+
+- mechanically derived component metrics and summaries; and
+- selected redacted trajectories, receipts or stable artifact references.
+
+The experiment's `[Experiment] <id>` issue holds the `evidence.md` artifact
+with:
 
 - the preregistered manifest and its digest;
-- mechanically derived component metrics;
-- selected redacted trajectories or stable artifact references;
 - discordant-case analysis;
 - a human-authored limitations section; and
 - the accept, reject, or revise decision.

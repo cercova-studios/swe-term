@@ -18,7 +18,7 @@
     "kind": "directory",
     "locator": "fixtures",
     "revision": "",
-    "content_digest": "sha256:79a6e579f26b6f652aa65c2c913db8f1aa97fba64a6a6f54cde32eb2ff76dd33"
+    "content_digest": "sha256:44270bee4dd739e82a41cd7f72d3022171e560311f89664a8e3ed4e328cbe90b"
   },
   "environment": {
     "adapter": "process",

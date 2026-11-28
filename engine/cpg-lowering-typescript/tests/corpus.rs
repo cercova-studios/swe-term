@@ -20,8 +20,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Facts recorded by the Python spike at zod `5ff9566`, from
-/// `experiments/evidence/fleet-cpg-phase4-second-language/` (TypeScript
+/// Facts recorded by the Python spike at zod `5ff9566`, from the
+/// fleet-cpg-phase4-second-language evidence
+/// (https://github.com/cercova-studios/swe-term/issues/70; TypeScript
 /// variant, 3/3 repetitions). The spike lowered three node kinds
 /// (function/class/method declarations) and identified every symbol as
 /// `file:line:name`.
