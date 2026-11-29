@@ -296,6 +296,70 @@ func TestDecodeManifestRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+// A generated source's digest covers the generator's output, which the ready
+// gate cannot rebuild. The gate must still fail when the generator is missing,
+// and digest must refuse an output directory for any other source kind.
+func TestGeneratedSourceDigestFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	id := "generated-test"
+	spec := filepath.Join(root, "experiments", "specs", id)
+	if err := os.MkdirAll(filepath.Join(spec, "fixtures"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeManifest := func(m manifest) {
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(spec, "manifest.json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := validReadyManifest(id)
+	m.Source.Kind = "generated"
+	m.Source.Locator = "fixtures/generate.py"
+	writeManifest(m)
+	output := t.TempDir()
+	if err := os.WriteFile(filepath.Join(output, "queries.jsonl"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if errs := validateExperiment(root, id, true); !hasErrorContaining(errs, "source generator") {
+		t.Fatalf("ready gate must fail without the generator, got %v", errs)
+	}
+	if _, err := digestExperimentSource(root, id, output); err == nil {
+		t.Fatal("digest must fail without the generator")
+	}
+
+	if err := os.WriteFile(filepath.Join(spec, "fixtures", "generate.py"), []byte("print()\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if errs := validateExperiment(root, id, true); hasErrorContaining(errs, "source generator") {
+		t.Fatalf("ready gate must accept a present generator, got %v", errs)
+	}
+	if _, err := digestExperimentSource(root, id, ""); err == nil {
+		t.Fatal("digest of a generated source must require an output directory")
+	}
+	got, err := digestExperimentSource(root, id, output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := digestDirectory(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("generated digest %s, want output tree digest %s", got, want)
+	}
+
+	m.Source.Kind = "directory"
+	m.Source.Locator = "fixtures"
+	writeManifest(m)
+	if _, err := digestExperimentSource(root, id, output); err == nil {
+		t.Fatal("a directory source must reject an output directory argument")
+	}
+}
+
 func validReadyManifest(id string) manifest {
 	return manifest{
 		SchemaVersion:       1,

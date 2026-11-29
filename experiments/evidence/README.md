@@ -18,5 +18,9 @@ with:
 - a human-authored limitations section; and
 - the accept, reject, or revise decision.
 
+When the experiment is finished, its evidence directory moves to an archive
+tag, and `reproduce.md` on the issue links to it. See "Archiving a finished
+experiment" in [`../README.md`](../README.md).
+
 Evidence is not an architecture decision. Promotion still requires an explicit
 human decision and the corresponding architecture/documentation update.
