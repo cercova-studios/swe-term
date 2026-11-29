@@ -31,6 +31,8 @@ pub enum StoreError {
     InvalidPath(String),
     #[error("unknown resolution tier: {0}")]
     UnknownTier(String),
+    #[error("inconsistent layer chain: {0}")]
+    Chain(String),
 }
 
 fn validate_revision(rev: &str) -> Result<(), StoreError> {
@@ -142,8 +144,7 @@ impl SnapshotStore {
                 }
             }
         }
-        manifests.sort_by_key(|m| m.layer);
-        Ok(manifests)
+        order_by_parent_chain(manifests)
     }
 
     pub fn query(&self, manifests: &[Manifest]) -> Result<CpgSnapshot, StoreError> {
@@ -187,6 +188,52 @@ impl SnapshotStore {
         calls_vec.sort();
         Ok(CpgSnapshot::new(revision, defs_vec, calls_vec))
     }
+}
+
+/// Orders manifests base-first by following `parent_revision`.
+///
+/// Overlays replay newest-wins, so their order is the snapshot's meaning, and
+/// directory listing order is not. A store whose chain cannot be read
+/// unambiguously (no single base, a fork, or an unreachable manifest) is an
+/// error, never a guess.
+fn order_by_parent_chain(manifests: Vec<Manifest>) -> Result<Vec<Manifest>, StoreError> {
+    if manifests.is_empty() {
+        return Ok(manifests);
+    }
+    let total = manifests.len();
+    let mut bases = Vec::new();
+    let mut children: HashMap<String, Vec<Manifest>> = HashMap::new();
+    for m in manifests {
+        match m.parent_revision.clone() {
+            None => bases.push(m),
+            Some(p) => children.entry(p).or_default().push(m),
+        }
+    }
+    if bases.len() != 1 {
+        return Err(StoreError::Chain(format!(
+            "expected exactly one base snapshot, found {}",
+            bases.len()
+        )));
+    }
+    let mut ordered = bases;
+    // Each step removes a parent's entry, so the walk ends even on a cycle.
+    while let Some(mut next) = children.remove(&ordered[ordered.len() - 1].revision) {
+        if next.len() > 1 {
+            return Err(StoreError::Chain(format!(
+                "{} overlays share parent {}",
+                next.len(),
+                ordered[ordered.len() - 1].revision
+            )));
+        }
+        ordered.push(next.remove(0));
+    }
+    if ordered.len() != total {
+        return Err(StoreError::Chain(format!(
+            "{} of {total} manifests are not reachable from the base",
+            total - ordered.len()
+        )));
+    }
+    Ok(ordered)
 }
 
 fn schema(fields: Vec<Field>) -> Arc<Schema> {
@@ -523,6 +570,35 @@ mod tests {
             st.write_snapshot(&bad),
             Err(StoreError::InvalidRevision(_))
         ));
+    }
+
+    // A store whose overlay chain cannot be read unambiguously must refuse to
+    // load rather than pick an order: picking one silently changes the facts.
+    #[test]
+    fn ambiguous_overlay_chain_is_rejected() {
+        let snap = |rev: &str| CpgSnapshot::new(rev, vec![], vec![]);
+        let chain_err = |st: &SnapshotStore| {
+            matches!(st.discover_manifests(), Err(StoreError::Chain(_)))
+        };
+
+        let fork = tempdir().unwrap();
+        let st = SnapshotStore::open(fork.path()).unwrap();
+        st.write_snapshot(&snap("b")).unwrap();
+        st.write_overlay(&snap("h1"), "b").unwrap();
+        st.write_overlay(&snap("h2"), "b").unwrap();
+        assert!(chain_err(&st), "two overlays on one parent");
+
+        let orphan = tempdir().unwrap();
+        let st = SnapshotStore::open(orphan.path()).unwrap();
+        st.write_snapshot(&snap("b")).unwrap();
+        st.write_overlay(&snap("h"), "missing").unwrap();
+        assert!(chain_err(&st), "overlay whose parent is absent");
+
+        let two_bases = tempdir().unwrap();
+        let st = SnapshotStore::open(two_bases.path()).unwrap();
+        st.write_snapshot(&snap("b1")).unwrap();
+        st.write_snapshot(&snap("b2")).unwrap();
+        assert!(chain_err(&st), "two base snapshots");
     }
 
     #[test]

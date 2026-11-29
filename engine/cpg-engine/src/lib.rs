@@ -122,4 +122,42 @@ mod tests {
         let s = e.snapshot().unwrap();
         assert_eq!(s.revision, "rev2");
     }
+
+    fn def(name: &str, line: u32) -> cpg_schema::Def {
+        cpg_schema::Def {
+            name: name.into(),
+            file: "a.ts".into(),
+            line_start: line,
+            line_end: line,
+            resolution_tier: cpg_schema::ResolutionTier::SyntacticHeuristic,
+        }
+    }
+
+    // Overlays replay newest-wins, so their order after a restart is the
+    // snapshot's meaning. Revisions are deliberately non-alphabetical so a
+    // directory-listing order cannot pass by accident.
+    #[test]
+    fn reopen_replays_overlays_in_commit_order() {
+        let d = tempdir().unwrap();
+        let chain = ["rev-c", "rev-a", "rev-e", "rev-b", "rev-d"];
+        {
+            let mut e = Engine::open(d.path()).unwrap();
+            e.ingest_base(CpgSnapshot::new("base", vec![def("x", 0)], vec![]))
+                .unwrap();
+            let mut parent = "base";
+            for (i, rev) in chain.iter().enumerate() {
+                let line = i as u32 + 1;
+                // Tombstone the previous position, then move `x` down a line.
+                let defs = vec![def("", line - 1), def("x", line)];
+                e.commit_overlay(parent, CpgSnapshot::new(*rev, defs, vec![]))
+                    .unwrap();
+                parent = rev;
+            }
+        }
+        let e = Engine::open(d.path()).unwrap();
+        assert_eq!(e.head(), Some("rev-d"));
+        let s = e.snapshot().unwrap();
+        assert_eq!(s.revision, "rev-d");
+        assert_eq!(s.defs, vec![def("x", chain.len() as u32)]);
+    }
 }
