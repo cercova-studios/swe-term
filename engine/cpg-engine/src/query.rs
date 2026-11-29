@@ -1,0 +1,525 @@
+use crate::EngineError;
+use cpg_schema::{
+    CpgSnapshot, DiffTarget, LookupRequest, LookupResponse, Occurrence, QueryStatus,
+    ResolutionBasis, ResolutionTier, RevisionDiffRequest, RevisionDiffResponse, Span, SpanExcerpt,
+    Symbol, SymbolKind, SymbolSelector, UseRole,
+};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+pub fn lookup_snapshot(snap: &CpgSnapshot, req: &LookupRequest) -> LookupResponse {
+    let token = snap.snapshot_token();
+
+    if let Some(expected_tok) = &req.expected_snapshot_token {
+        if expected_tok != &token {
+            return LookupResponse {
+                status: QueryStatus::Stale,
+                revision: snap.revision.clone(),
+                analysis_config: snap.analysis_config.clone(),
+                snapshot_token: token,
+                symbol: None,
+                candidates: vec![],
+                total_count: 0,
+                occurrences: vec![],
+                coverage_notes: vec![format!(
+                    "snapshot token mismatch: expected {expected_tok}, snapshot is {}",
+                    snap.snapshot_token()
+                )],
+            };
+        }
+    }
+
+    if let Some(req_cfg) = &req.analysis_config {
+        if req_cfg != &snap.analysis_config {
+            return LookupResponse {
+                status: QueryStatus::Stale,
+                revision: snap.revision.clone(),
+                analysis_config: snap.analysis_config.clone(),
+                snapshot_token: token,
+                symbol: None,
+                candidates: vec![],
+                total_count: 0,
+                occurrences: vec![],
+                coverage_notes: vec![format!(
+                    "analysis_config mismatch: requested {req_cfg}, snapshot has {}",
+                    snap.analysis_config
+                )],
+            };
+        }
+    }
+
+    // Resolve target symbol.
+    let resolved: Vec<Symbol> = match &req.target {
+        SymbolSelector::ById(id) => snap
+            .symbols
+            .iter()
+            .filter(|s| &s.symbol_id == id)
+            .cloned()
+            .collect(),
+        SymbolSelector::ByName(name) => snap
+            .symbols
+            .iter()
+            .filter(|s| &s.name == name || &s.qualified_name == name)
+            .cloned()
+            .collect(),
+        SymbolSelector::BySpan { file, line, col } => {
+            let mut found = Vec::new();
+            for s in &snap.symbols {
+                if &s.file == file && span_contains(s.span, *line, *col) {
+                    found.push(s.clone());
+                }
+            }
+            if found.is_empty() {
+                for occ in &snap.occurrences {
+                    if &occ.file == file && span_contains(occ.span, *line, *col) {
+                        if let Some(tid) = &occ.target_symbol_id {
+                            if let Some(s) = snap.symbols.iter().find(|s| &s.symbol_id == tid) {
+                                found.push(s.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            found.sort();
+            found.dedup_by(|a, b| a.symbol_id == b.symbol_id);
+            found
+        }
+    };
+
+    if resolved.len() > 1 {
+        return LookupResponse {
+            status: QueryStatus::Ambiguous,
+            revision: snap.revision.clone(),
+            analysis_config: snap.analysis_config.clone(),
+            snapshot_token: token,
+            symbol: None,
+            candidates: resolved,
+            total_count: 0,
+            occurrences: vec![],
+            coverage_notes: vec!["multiple symbols matched; select a symbol_id".into()],
+        };
+    }
+
+    let Some(symbol) = resolved.into_iter().next() else {
+        let all_complete = !snap.provenance.is_empty()
+            && snap.provenance.iter().all(|p| p.scope_complete);
+        let status = if all_complete {
+            QueryStatus::Complete
+        } else {
+            QueryStatus::Partial
+        };
+        return LookupResponse {
+            status,
+            revision: snap.revision.clone(),
+            analysis_config: snap.analysis_config.clone(),
+            snapshot_token: token,
+            symbol: None,
+            candidates: vec![],
+            total_count: 0,
+            occurrences: vec![],
+            coverage_notes: if all_complete {
+                vec!["symbol not found in complete snapshot".into()]
+            } else {
+                vec!["snapshot scope is incomplete; absence is not proven".into()]
+            },
+        };
+    };
+
+    // Check adapter provenance & supported roles.
+    let prov = snap
+        .provenance
+        .iter()
+        .find(|p| p.language == symbol.language);
+    let mut coverage_notes = Vec::new();
+    let mut unsupported_role = false;
+    let mut scope_complete = false;
+    if let Some(p) = prov {
+        scope_complete = p.scope_complete;
+        coverage_notes.extend(p.coverage_gaps.clone());
+        for role in &req.roles {
+            if !p.supported_roles.contains(role) {
+                unsupported_role = true;
+                coverage_notes.push(format!(
+                    "adapter {} does not support role {}",
+                    p.adapter_name,
+                    role.as_str()
+                ));
+            }
+        }
+    } else {
+        coverage_notes.push(format!(
+            "no provenance recorded for language {}",
+            symbol.language
+        ));
+    }
+
+    if unsupported_role {
+        return LookupResponse {
+            status: QueryStatus::Unsupported,
+            revision: snap.revision.clone(),
+            analysis_config: snap.analysis_config.clone(),
+            snapshot_token: token,
+            symbol: Some(symbol),
+            candidates: vec![],
+            total_count: 0,
+            occurrences: vec![],
+            coverage_notes,
+        };
+    }
+
+    let mut matched: Vec<Occurrence> = snap
+        .occurrences
+        .iter()
+        .filter(|o| o.target_symbol_id.as_deref() == Some(symbol.symbol_id.as_str()))
+        .filter(|o| req.roles.is_empty() || req.roles.contains(&o.role))
+        .cloned()
+        .collect();
+
+    matched.sort_by(|a, b| {
+        (&a.file, a.span.start_line, a.span.start_col, &a.occurrence_id).cmp(&(
+            &b.file,
+            b.span.start_line,
+            b.span.start_col,
+            &b.occurrence_id,
+        ))
+    });
+
+    let total_count = matched.len();
+    let paged: Vec<Occurrence> = if let Some(limit) = req.limit {
+        matched.into_iter().skip(req.offset).take(limit).collect()
+    } else {
+        matched.into_iter().skip(req.offset).collect()
+    };
+
+    let truncated = req.offset + paged.len() < total_count;
+    let adequate_resolution = symbol.resolution_tier == ResolutionTier::Compiler;
+
+    // Zero-use invariant: only a fresh, fully covered, compiler-resolved query can report Complete with 0 uses.
+    let status = if truncated {
+        QueryStatus::Truncated
+    } else if !scope_complete || !adequate_resolution {
+        if !adequate_resolution {
+            coverage_notes.push("symbol resolution_tier is not compiler; results may be partial".into());
+        }
+        QueryStatus::Partial
+    } else {
+        QueryStatus::Complete
+    };
+
+    LookupResponse {
+        status,
+        revision: snap.revision.clone(),
+        analysis_config: snap.analysis_config.clone(),
+        snapshot_token: token,
+        symbol: Some(symbol),
+        candidates: vec![],
+        total_count,
+        occurrences: paged,
+        coverage_notes,
+    }
+}
+
+pub fn diff_snapshots(
+    base: &CpgSnapshot,
+    head: &CpgSnapshot,
+    req: &RevisionDiffRequest,
+) -> RevisionDiffResponse {
+    let (base_id, head_id) = match &req.target {
+        DiffTarget::SameSymbolId(id) => (Some(id.clone()), Some(id.clone())),
+        DiffTarget::ExplicitPair { base_id, head_id } => {
+            (Some(base_id.clone()), Some(head_id.clone()))
+        }
+        DiffTarget::ByName(name) => {
+            let base_matches: Vec<&Symbol> = base
+                .symbols
+                .iter()
+                .filter(|s| &s.name == name || &s.qualified_name == name)
+                .collect();
+            let head_matches: Vec<&Symbol> = head
+                .symbols
+                .iter()
+                .filter(|s| &s.name == name || &s.qualified_name == name)
+                .collect();
+            if base_matches.len() != 1 || head_matches.len() != 1 {
+                return RevisionDiffResponse {
+                    status: QueryStatus::Ambiguous,
+                    base_symbol_id: base_matches.first().map(|s| s.symbol_id.clone()),
+                    head_symbol_id: head_matches.first().map(|s| s.symbol_id.clone()),
+                    added_occurrences: vec![],
+                    removed_occurrences: vec![],
+                    gained_consumers: vec![],
+                    lost_consumers: vec![],
+                    retained_consumers: vec![],
+                    gained_consumer_scopes: vec![],
+                    lost_consumer_scopes: vec![],
+                    retained_consumer_scopes: vec![],
+                    notes: vec![format!(
+                        "symbol correspondence ambiguous for '{name}' (base matches={}, head matches={}); supply an explicit base_id/head_id pair",
+                        base_matches.len(),
+                        head_matches.len()
+                    )],
+                };
+            }
+            (
+                Some(base_matches[0].symbol_id.clone()),
+                Some(head_matches[0].symbol_id.clone()),
+            )
+        }
+    };
+
+    let base_sym_exists = base_id
+        .as_deref()
+        .is_some_and(|id| base.symbols.iter().any(|s| s.symbol_id == id));
+    let head_sym_exists = head_id
+        .as_deref()
+        .is_some_and(|id| head.symbols.iter().any(|s| s.symbol_id == id));
+
+    if !base_sym_exists || !head_sym_exists {
+        return RevisionDiffResponse {
+            status: QueryStatus::Ambiguous,
+            base_symbol_id: base_id,
+            head_symbol_id: head_id,
+            added_occurrences: vec![],
+            removed_occurrences: vec![],
+            gained_consumers: vec![],
+            lost_consumers: vec![],
+            retained_consumers: vec![],
+            gained_consumer_scopes: vec![],
+            lost_consumer_scopes: vec![],
+            retained_consumer_scopes: vec![],
+            notes: vec![format!(
+                "symbol missing in one revision (base_exists={base_sym_exists}, head_exists={head_sym_exists}); supply an explicit pair if renamed or moved"
+            )],
+        };
+    }
+
+    let bid = base_id.as_deref().unwrap();
+    let hid = head_id.as_deref().unwrap();
+
+    let base_occs: BTreeMap<String, Occurrence> = base
+        .occurrences
+        .iter()
+        .filter(|o| o.target_symbol_id.as_deref() == Some(bid))
+        .map(|o| (o.occurrence_id.clone(), o.clone()))
+        .collect();
+    let head_occs: BTreeMap<String, Occurrence> = head
+        .occurrences
+        .iter()
+        .filter(|o| o.target_symbol_id.as_deref() == Some(hid))
+        .map(|o| (o.occurrence_id.clone(), o.clone()))
+        .collect();
+
+    let mut added_occurrences: Vec<Occurrence> = head_occs
+        .iter()
+        .filter(|(k, _)| !base_occs.contains_key(*k))
+        .map(|(_, v)| v.clone())
+        .collect();
+    let mut removed_occurrences: Vec<Occurrence> = base_occs
+        .iter()
+        .filter(|(k, _)| !head_occs.contains_key(*k))
+        .map(|(_, v)| v.clone())
+        .collect();
+
+    let sort_occ = |v: &mut Vec<Occurrence>| {
+        v.sort_by(|a, b| {
+            (&a.file, a.span.start_line, a.span.start_col, &a.occurrence_id).cmp(&(
+                &b.file,
+                b.span.start_line,
+                b.span.start_col,
+                &b.occurrence_id,
+            ))
+        });
+    };
+    sort_occ(&mut added_occurrences);
+    sort_occ(&mut removed_occurrences);
+
+    let base_consumers: BTreeSet<String> = base_occs
+        .values()
+        .map(|o| o.enclosing_symbol_id.clone())
+        .collect();
+    let head_consumers: BTreeSet<String> = head_occs
+        .values()
+        .map(|o| o.enclosing_symbol_id.clone())
+        .collect();
+
+    let base_scopes: BTreeSet<String> = base_occs
+        .values()
+        .map(|o| o.consumer_scope.clone())
+        .collect();
+    let head_scopes: BTreeSet<String> = head_occs
+        .values()
+        .map(|o| o.consumer_scope.clone())
+        .collect();
+
+    let scope_complete = base.provenance.iter().all(|p| p.scope_complete)
+        && head.provenance.iter().all(|p| p.scope_complete);
+
+    RevisionDiffResponse {
+        status: if scope_complete {
+            QueryStatus::Complete
+        } else {
+            QueryStatus::Partial
+        },
+        base_symbol_id: base_id,
+        head_symbol_id: head_id,
+        added_occurrences,
+        removed_occurrences,
+        gained_consumers: head_consumers.difference(&base_consumers).cloned().collect(),
+        lost_consumers: base_consumers.difference(&head_consumers).cloned().collect(),
+        retained_consumers: base_consumers.intersection(&head_consumers).cloned().collect(),
+        gained_consumer_scopes: head_scopes.difference(&base_scopes).cloned().collect(),
+        lost_consumer_scopes: base_scopes.difference(&head_scopes).cloned().collect(),
+        retained_consumer_scopes: base_scopes.intersection(&head_scopes).cloned().collect(),
+        notes: vec![],
+    }
+}
+
+pub fn fetch_verified_span(
+    snap: &CpgSnapshot,
+    source_root: &Path,
+    file: &str,
+    span: Span,
+) -> Result<SpanExcerpt, EngineError> {
+    let expected = snap
+        .provenance
+        .iter()
+        .flat_map(|p| p.covered_files.iter())
+        .find(|fd| fd.file == file)
+        .ok_or_else(|| EngineError::FileNotCovered(file.to_string()))?;
+
+    let bytes = fs::read(source_root.join(file))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let actual_sha = hex::encode(hasher.finalize());
+    if actual_sha != expected.sha256 {
+        return Err(EngineError::StaleSpan {
+            file: file.to_string(),
+            expected_sha256: expected.sha256.clone(),
+            actual_sha256: actual_sha,
+        });
+    }
+
+    let content = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = content.lines().collect();
+    let text = extract_span_text(&lines, span);
+
+    Ok(SpanExcerpt {
+        file: file.to_string(),
+        span,
+        text,
+        file_sha256: actual_sha,
+    })
+}
+
+/// Builds an incremental overlay from a clean head snapshot by emitting file-level
+/// tombstones for all invalidated files (changed files + their dependents) and
+/// inserting only the refreshed symbols and occurrences for those files.
+pub fn build_file_overlay(
+    head_clean: &CpgSnapshot,
+    invalidated_files: &BTreeSet<String>,
+) -> CpgSnapshot {
+    let mut symbols = Vec::new();
+    let mut occurrences = Vec::new();
+
+    for f in invalidated_files {
+        symbols.push(Symbol {
+            symbol_id: format!("tombstone:{f}"),
+            name: String::new(),
+            qualified_name: String::new(),
+            kind: SymbolKind::Module,
+            language: String::new(),
+            file: f.clone(),
+            span: Span {
+                start_line: 0,
+                start_col: 0,
+                end_line: 0,
+                end_col: 0,
+            },
+            container_id: None,
+            resolution_tier: ResolutionTier::Compiler,
+        });
+        occurrences.push(Occurrence {
+            occurrence_id: String::new(),
+            target_symbol_id: None,
+            file: f.clone(),
+            span: Span {
+                start_line: 0,
+                start_col: 0,
+                end_line: 0,
+                end_col: 0,
+            },
+            enclosing_symbol_id: String::new(),
+            consumer_scope: String::new(),
+            role: UseRole::Read,
+            resolution_basis: ResolutionBasis::CompilerStatic,
+            uncertainty_note: None,
+        });
+    }
+
+    for s in &head_clean.symbols {
+        if invalidated_files.contains(&s.file) {
+            symbols.push(s.clone());
+        }
+    }
+    for o in &head_clean.occurrences {
+        if invalidated_files.contains(&o.file) {
+            occurrences.push(o.clone());
+        }
+    }
+
+    CpgSnapshot {
+        schema_version: head_clean.schema_version,
+        revision: head_clean.revision.clone(),
+        analysis_config: head_clean.analysis_config.clone(),
+        provenance: head_clean.provenance.clone(),
+        symbols,
+        occurrences,
+        defs: vec![],
+        calls: vec![],
+    }
+}
+
+fn span_contains(span: Span, line: u32, col: u32) -> bool {
+    if line < span.start_line || line > span.end_line {
+        return false;
+    }
+    if line == span.start_line && col < span.start_col {
+        return false;
+    }
+    if line == span.end_line && col >= span.end_col {
+        return false;
+    }
+    true
+}
+
+fn extract_span_text(lines: &[&str], span: Span) -> String {
+    if span.start_line == 0 || span.start_line as usize > lines.len() {
+        return String::new();
+    }
+    if span.start_line == span.end_line {
+        let line = lines[span.start_line as usize - 1];
+        let start = (span.start_col.saturating_sub(1) as usize).min(line.len());
+        let end = (span.end_col.saturating_sub(1) as usize).min(line.len());
+        if start <= end {
+            return line[start..end].to_string();
+        }
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    let end_line = (span.end_line as usize).min(lines.len());
+    for lno in span.start_line as usize..=end_line {
+        let line = lines[lno - 1];
+        if lno == span.start_line as usize {
+            let start = (span.start_col.saturating_sub(1) as usize).min(line.len());
+            parts.push(&line[start..]);
+        } else if lno == end_line {
+            let end = (span.end_col.saturating_sub(1) as usize).min(line.len());
+            parts.push(&line[..end]);
+        } else {
+            parts.push(line);
+        }
+    }
+    parts.join("\n")
+}

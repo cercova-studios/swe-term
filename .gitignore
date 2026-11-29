@@ -76,6 +76,7 @@ coverage.html
 # CPG runtime & sidecar sockets
 *.sock
 .cpg/
+**/node_modules/
 
 # Secrets, IDE, and editor state
 .doppler/
