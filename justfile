@@ -11,8 +11,9 @@ default:
 need bin:
     command -v {{bin}} >/dev/null || { printf 'missing: %s\n' '{{bin}}' >&2; exit 1; }
 
-doctor: (need "just") (need "go") (need "jj") (need "gh")
+doctor: (need "just") (need "go") (need "cargo") (need "jj") (need "gh")
     go version
+    cargo --version
     jj --version
     gh --version
     if gh stack --help >/dev/null 2>&1; then printf 'gh stack: ok\n'; else printf 'warning: gh stack extension missing; run just setup\n' >&2; fi
@@ -29,6 +30,10 @@ setup:
 
 test:
     go test ./...
+
+# Rust CPG engine: a sibling Cargo workspace that `go test` does not reach.
+engine-test:
+    cargo test --locked --manifest-path engine/Cargo.toml
 
 vet:
     go vet ./...
@@ -104,5 +109,5 @@ experiment-validate-all:
 
 # drift reports but does not fail (see `drift` above).
 # The merge gate: CI runs exactly this. Run it before `just pr`.
-ci: vet test agents-check experiment-validate-all drift
+ci: vet test engine-test agents-check experiment-validate-all drift
 
