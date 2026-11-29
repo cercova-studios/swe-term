@@ -211,9 +211,9 @@ may refine their representation without weakening Sections 6 or 10.
   the right column when each side is already in order. A scrambled side stays unchanged. Any
   other join across a detected gutter is rejected when the spans share a
   baseline band; moving from the bottom of one column to the top of the next
-  remains valid. Owned packets with runs use
-  no reasoning for the initial draft, low for source review and none on retries; separate source
-  review and the output budget remain.
+  remains valid. Owned packets with runs use a reduced reasoning profile; the
+  exact levels are in [`extensions/distiller/ARCHITECTURE.md`](extensions/distiller/ARCHITECTURE.md).
+  Separate source review and the output budget remain.
   A dense two-page packet that exhausts validation retries can recover with one
   complete owned page; accepted caches replay before repeating model work. All
   validation and source-review gates remain. Cross-page note linking still requires

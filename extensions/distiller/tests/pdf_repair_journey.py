@@ -134,6 +134,11 @@ def reconstruction(binary, root, model):
     assert text.count('Left00 worda wordb wordc test-time worda wordb wordc end.')==1,text
     assert text.count('Right00 worda wordb wordc ISO- 9001 Right01 worda wordb wordc end.')==1,text
     assert text.index('Left23') < text.index('Right00'),'Columns interleaved'
+    # The underlined `native-` becomes a native graphical passage (an image with no
+    # text); the prose after it must stay in the same paragraph.
+    native=[p for k,d in docs.items() if '/text/ch' in k for p in d.iterfind('.//h:p',NS)
+            if p.find("h:img[@class='native-passage']",NS) is not None and 'continues here.' in ''.join(p.itertext())]
+    assert len(native)==1,text
     model.mode='source_lines_duplicate'
     rejected=root/'different-cache';rejected.mkdir();(rejected/'cover.png').write_bytes(PNG)
     result=convert(binary,source,root/'duplicate.epub',rejected,model)
