@@ -1,0 +1,100 @@
+{
+  "attempt1": {
+    "commit": "d9f1dc89e2ff",
+    "runs": {
+      "control": "20261128T223709Z-control",
+      "treatment": "20261128T224440Z-treatment"
+    },
+    "terminal": {
+      "control": "complete",
+      "treatment": "complete"
+    },
+    "verdict": "abort",
+    "manifest_sha256": "4c1074af0b3c4b7acf544f56512451a7ec92cb75207908c57c0017430aa0f2b4",
+    "per_repetition": {
+      "control": [
+        {
+          "recall_at_10": 0.0,
+          "recall_at_1": 0.0,
+          "mrr_at_10": 0.0
+        },
+        {
+          "recall_at_10": 0.0,
+          "recall_at_1": 0.0,
+          "mrr_at_10": 0.0
+        },
+        {
+          "recall_at_10": 0.0,
+          "recall_at_1": 0.0,
+          "mrr_at_10": 0.0
+        }
+      ],
+      "treatment": [
+        {
+          "recall_at_10": 0.3055555555555556,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.11625881834215167
+        },
+        {
+          "recall_at_10": 0.3055555555555556,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.11625881834215167
+        },
+        {
+          "recall_at_10": 0.3055555555555556,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.11625881834215167
+        }
+      ]
+    }
+  },
+  "attempt2": {
+    "commit": "adad3169a30e",
+    "runs": {
+      "control": "20261128T230914Z-control",
+      "treatment": "20261128T231627Z-treatment"
+    },
+    "terminal": {
+      "control": "complete",
+      "treatment": "complete"
+    },
+    "verdict": "abort",
+    "manifest_sha256": "4c1074af0b3c4b7acf544f56512451a7ec92cb75207908c57c0017430aa0f2b4",
+    "per_repetition": {
+      "control": [
+        {
+          "recall_at_10": 0.19444444444444445,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.10347222222222223
+        },
+        {
+          "recall_at_10": 0.19444444444444445,
+          "recall_at_1": 0.041666666666666664,
+          "mrr_at_10": 0.09467592592592593
+        },
+        {
+          "recall_at_10": 0.19444444444444445,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.10439814814814814
+        }
+      ],
+      "treatment": [
+        {
+          "recall_at_10": 0.3055555555555556,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.11625881834215167
+        },
+        {
+          "recall_at_10": 0.3055555555555556,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.11625881834215167
+        },
+        {
+          "recall_at_10": 0.3055555555555556,
+          "recall_at_1": 0.05555555555555555,
+          "mrr_at_10": 0.11625881834215167
+        }
+      ]
+    }
+  }
+}
