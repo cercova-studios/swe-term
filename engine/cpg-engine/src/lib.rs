@@ -1,5 +1,11 @@
-use cpg_schema::CpgSnapshot;
+pub mod query;
+
+use cpg_schema::{
+    CpgSnapshot, LookupRequest, LookupResponse, RevisionDiffRequest, RevisionDiffResponse, Span,
+    SpanExcerpt,
+};
 use cpg_store::{Manifest, SnapshotStore, StoreError};
+use std::path::Path;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -8,6 +14,18 @@ pub enum EngineError {
     NoBase,
     #[error("stale base: expected {expected}, got {actual}")]
     Stale { expected: String, actual: String },
+    #[error("analysis config mismatch: expected {expected}, got {actual} (clean rebuild required)")]
+    ConfigMismatch { expected: String, actual: String },
+    #[error("stale span for {file}: expected sha256 {expected_sha256}, got {actual_sha256}")]
+    StaleSpan {
+        file: String,
+        expected_sha256: String,
+        actual_sha256: String,
+    },
+    #[error("file not covered in snapshot: {0}")]
+    FileNotCovered(String),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -16,17 +34,20 @@ pub struct Engine {
     store: SnapshotStore,
     layers: Vec<Manifest>,
     head: Option<String>,
+    analysis_config: Option<String>,
 }
 
 impl Engine {
-    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, EngineError> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, EngineError> {
         let store = SnapshotStore::open(path)?;
         let layers = store.discover_manifests()?;
         let head = layers.last().map(|m| m.revision.clone());
+        let analysis_config = layers.last().map(|m| m.analysis_config.clone());
         Ok(Self {
             store,
             layers,
             head,
+            analysis_config,
         })
     }
 
@@ -34,10 +55,19 @@ impl Engine {
         self.head.as_deref()
     }
 
+    pub fn analysis_config(&self) -> Option<&str> {
+        self.analysis_config.as_deref()
+    }
+
+    pub fn store(&self) -> &SnapshotStore {
+        &self.store
+    }
+
     pub fn ingest_base(&mut self, s: CpgSnapshot) -> Result<(), EngineError> {
         let m = self.store.write_snapshot(&s)?;
-        self.layers = vec![m];
+        self.analysis_config = Some(s.analysis_config);
         self.head = Some(s.revision);
+        self.layers = vec![m];
         Ok(())
     }
 
@@ -49,7 +79,18 @@ impl Engine {
                 actual: parent.into(),
             });
         }
-        let m = self.store.write_overlay(&s, parent)?;
+        if let Some(cfg) = &self.analysis_config {
+            if !cfg.is_empty() && !s.analysis_config.is_empty() && cfg != &s.analysis_config {
+                return Err(EngineError::ConfigMismatch {
+                    expected: cfg.clone(),
+                    actual: s.analysis_config,
+                });
+            }
+        }
+        let next_layer = self.layers.last().map(|m| m.layer + 1).unwrap_or(1);
+        let m = self
+            .store
+            .write_overlay_at_layer(&s, parent, next_layer)?;
         self.layers.push(m);
         self.head = Some(s.revision);
         Ok(())
@@ -71,6 +112,38 @@ impl Engine {
         }
         Ok(self.store.query(&self.layers)?)
     }
+
+    pub fn snapshot_at(&self, revision: &str) -> Result<CpgSnapshot, EngineError> {
+        if self.layers.is_empty() {
+            return Err(EngineError::NoBase);
+        }
+        Ok(self.store.query_revision(&self.layers, revision)?)
+    }
+
+    pub fn lookup(&self, req: &LookupRequest) -> Result<LookupResponse, EngineError> {
+        let snap = self.snapshot_at(&req.revision)?;
+        Ok(query::lookup_snapshot(&snap, req))
+    }
+
+    pub fn diff_revisions(
+        &self,
+        req: &RevisionDiffRequest,
+    ) -> Result<RevisionDiffResponse, EngineError> {
+        let base = self.snapshot_at(&req.base_revision)?;
+        let head = self.snapshot_at(&req.head_revision)?;
+        Ok(query::diff_snapshots(&base, &head, req))
+    }
+
+    pub fn fetch_span(
+        &self,
+        revision: &str,
+        source_root: impl AsRef<Path>,
+        file: &str,
+        span: Span,
+    ) -> Result<SpanExcerpt, EngineError> {
+        let snap = self.snapshot_at(revision)?;
+        query::fetch_verified_span(&snap, source_root.as_ref(), file, span)
+    }
 }
 
 #[cfg(test)]
@@ -87,6 +160,21 @@ mod tests {
         assert!(matches!(
             e.commit_overlay("wrong", CpgSnapshot::new("b", vec![], vec![])),
             Err(EngineError::Stale { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_config_mismatch_on_overlay() {
+        let d = tempdir().unwrap();
+        let mut e = Engine::open(d.path()).unwrap();
+        let mut base = CpgSnapshot::new("rev1", vec![], vec![]);
+        base.analysis_config = "go:1.27:darwin/arm64".into();
+        e.ingest_base(base).unwrap();
+        let mut over = CpgSnapshot::new("rev2", vec![], vec![]);
+        over.analysis_config = "go:1.27:linux/amd64".into();
+        assert!(matches!(
+            e.commit_overlay("rev1", over),
+            Err(EngineError::ConfigMismatch { .. })
         ));
     }
 

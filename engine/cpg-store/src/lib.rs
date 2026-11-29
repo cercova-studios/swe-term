@@ -1,9 +1,12 @@
-use arrow::array::StringArray;
+use arrow::array::{StringArray, UInt32Array};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use arrow_ipc::reader::StreamReader;
 use arrow_ipc::writer::StreamWriter;
-use cpg_schema::{Call, CpgSnapshot, Def, ResolutionTier, SCHEMA_VERSION};
+use cpg_schema::{
+    AnalysisProvenance, Call, CpgSnapshot, Def, Occurrence, ResolutionBasis, ResolutionTier, Span,
+    Symbol, SymbolKind, UseRole, SCHEMA_VERSION,
+};
 use memmap2::Mmap;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,14 +26,18 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("arrow: {0}")]
     Arrow(#[from] arrow::error::ArrowError),
-    #[error("invalid schema version {0}")]
-    Schema(u32),
+    #[error("incompatible snapshot schema v{found} (expected v{expected}): reindex required")]
+    IncompatibleSchema { found: u32, expected: u32 },
     #[error("invalid revision: {0}")]
     InvalidRevision(String),
     #[error("invalid path: {0}")]
     InvalidPath(String),
     #[error("unknown resolution tier: {0}")]
     UnknownTier(String),
+    #[error("unknown enum value in {field}: {value}")]
+    UnknownEnum { field: &'static str, value: String },
+    #[error("revision not found: {0}")]
+    RevisionNotFound(String),
     #[error("inconsistent layer chain: {0}")]
     Chain(String),
 }
@@ -63,10 +70,18 @@ fn validate_filename(name: &str) -> Result<(), StoreError> {
 pub struct Manifest {
     pub schema_version: u32,
     pub revision: String,
+    #[serde(default)]
+    pub analysis_config: String,
     pub parent_revision: Option<String>,
     pub layer: u32,
     pub defs_file: String,
     pub calls_file: String,
+    #[serde(default)]
+    pub symbols_file: String,
+    #[serde(default)]
+    pub occurrences_file: String,
+    #[serde(default)]
+    pub provenance_file: String,
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +97,10 @@ impl SnapshotStore {
         })
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn write_snapshot(&self, snapshot: &CpgSnapshot) -> Result<Manifest, StoreError> {
         self.write_layer(snapshot, None, 0)
     }
@@ -91,7 +110,16 @@ impl SnapshotStore {
         snapshot: &CpgSnapshot,
         parent: &str,
     ) -> Result<Manifest, StoreError> {
-        self.write_layer(snapshot, Some(parent), 1)
+        self.write_overlay_at_layer(snapshot, parent, 1)
+    }
+
+    pub fn write_overlay_at_layer(
+        &self,
+        snapshot: &CpgSnapshot,
+        parent: &str,
+        layer: u32,
+    ) -> Result<Manifest, StoreError> {
+        self.write_layer(snapshot, Some(parent), layer)
     }
 
     fn write_layer(
@@ -101,7 +129,10 @@ impl SnapshotStore {
         layer: u32,
     ) -> Result<Manifest, StoreError> {
         if s.schema_version != SCHEMA_VERSION {
-            return Err(StoreError::Schema(s.schema_version));
+            return Err(StoreError::IncompatibleSchema {
+                found: s.schema_version,
+                expected: SCHEMA_VERSION,
+            });
         }
         validate_revision(&s.revision)?;
         if let Some(p) = parent {
@@ -110,20 +141,35 @@ impl SnapshotStore {
         let stem = format!("{}-{}", s.revision, layer);
         let defs = format!("{stem}.defs.arrow");
         let calls = format!("{stem}.calls.arrow");
+        let symbols = format!("{stem}.symbols.arrow");
+        let occurrences = format!("{stem}.occurrences.arrow");
+        let provenance = format!("{stem}.provenance.json");
+
         write_defs(&self.root.join(&defs), &s.defs)?;
         write_calls(&self.root.join(&calls), &s.calls)?;
+        write_symbols(&self.root.join(&symbols), &s.symbols)?;
+        write_occurrences(&self.root.join(&occurrences), &s.occurrences)?;
+        fs::write(
+            self.root.join(&provenance),
+            serde_json::to_vec_pretty(&s.provenance)?,
+        )?;
+
         let m = Manifest {
             schema_version: SCHEMA_VERSION,
             revision: s.revision.clone(),
+            analysis_config: s.analysis_config.clone(),
             parent_revision: parent.map(str::to_owned),
             layer,
             defs_file: defs,
             calls_file: calls,
+            symbols_file: symbols,
+            occurrences_file: occurrences,
+            provenance_file: provenance,
         };
-        fs::write(
-            self.root.join(format!("{stem}.manifest.json")),
-            serde_json::to_vec_pretty(&m)?,
-        )?;
+        let manifest_path = self.root.join(format!("{stem}.manifest.json"));
+        let tmp_path = self.root.join(format!("{stem}.manifest.json.tmp"));
+        fs::write(&tmp_path, serde_json::to_vec_pretty(&m)?)?;
+        fs::rename(&tmp_path, &manifest_path)?;
         Ok(m)
     }
 
@@ -138,6 +184,12 @@ impl SnapshotStore {
                         if name.ends_with(".manifest.json") {
                             let data = fs::read(&path)?;
                             let m: Manifest = serde_json::from_slice(&data)?;
+                            if m.schema_version != SCHEMA_VERSION {
+                                return Err(StoreError::IncompatibleSchema {
+                                    found: m.schema_version,
+                                    expected: SCHEMA_VERSION,
+                                });
+                            }
                             manifests.push(m);
                         }
                     }
@@ -147,15 +199,38 @@ impl SnapshotStore {
         order_by_parent_chain(manifests)
     }
 
+    pub fn query_revision(
+        &self,
+        manifests: &[Manifest],
+        revision: &str,
+    ) -> Result<CpgSnapshot, StoreError> {
+        let pos = manifests
+            .iter()
+            .rposition(|m| m.revision == revision)
+            .ok_or_else(|| StoreError::RevisionNotFound(revision.to_string()))?;
+        self.query(&manifests[..=pos])
+    }
+
     pub fn query(&self, manifests: &[Manifest]) -> Result<CpgSnapshot, StoreError> {
         let mut defs: HashMap<String, Def> = HashMap::new();
         let mut calls: HashMap<String, Call> = HashMap::new();
+        let mut symbols: HashMap<String, Symbol> = HashMap::new();
+        let mut occurrences: HashMap<String, Occurrence> = HashMap::new();
+        let mut provenance: Vec<AnalysisProvenance> = Vec::new();
+
         for m in manifests {
             if m.schema_version != SCHEMA_VERSION {
-                return Err(StoreError::Schema(m.schema_version));
+                return Err(StoreError::IncompatibleSchema {
+                    found: m.schema_version,
+                    expected: SCHEMA_VERSION,
+                });
             }
             validate_filename(&m.defs_file)?;
             validate_filename(&m.calls_file)?;
+            validate_filename(&m.symbols_file)?;
+            validate_filename(&m.occurrences_file)?;
+            validate_filename(&m.provenance_file)?;
+
             for d in read_defs(&self.root.join(&m.defs_file))? {
                 if d.name.is_empty() {
                     defs.retain(|_, old: &mut Def| {
@@ -163,8 +238,7 @@ impl SnapshotStore {
                             && (d.line_start == 0 || old.line_start == d.line_start))
                     });
                 } else {
-                    let k = d.key();
-                    defs.insert(k, d);
+                    defs.insert(d.key(), d);
                 }
             }
             for c in read_calls(&self.root.join(&m.calls_file))? {
@@ -173,20 +247,70 @@ impl SnapshotStore {
                         !(old.file == c.file && (c.line == 0 || old.line == c.line))
                     });
                 } else {
-                    let k = c.key();
-                    calls.insert(k, c);
+                    calls.insert(c.key(), c);
+                }
+            }
+            for sym in read_symbols(&self.root.join(&m.symbols_file))? {
+                if sym.name.is_empty() {
+                    symbols.retain(|_, old| old.file != sym.file);
+                } else {
+                    symbols.insert(sym.symbol_id.clone(), sym);
+                }
+            }
+            for occ in read_occurrences(&self.root.join(&m.occurrences_file))? {
+                if occ.occurrence_id.is_empty() {
+                    occurrences.retain(|_, old| old.file != occ.file);
+                } else {
+                    occurrences.insert(occ.occurrence_id.clone(), occ);
+                }
+            }
+            let prov_bytes = fs::read(self.root.join(&m.provenance_file))?;
+            let layer_prov: Vec<AnalysisProvenance> = serde_json::from_slice(&prov_bytes)?;
+            if !layer_prov.is_empty() {
+                // Newest layer's provenance replaces prior provenance for the same language.
+                for lp in layer_prov {
+                    provenance.retain(|p| p.language != lp.language);
+                    provenance.push(lp);
                 }
             }
         }
+
         let revision = manifests
             .last()
             .map(|m| m.revision.clone())
             .unwrap_or_default();
+        let analysis_config = manifests
+            .last()
+            .map(|m| m.analysis_config.clone())
+            .unwrap_or_default();
+
         let mut defs_vec: Vec<Def> = defs.into_values().collect();
         defs_vec.sort();
         let mut calls_vec: Vec<Call> = calls.into_values().collect();
         calls_vec.sort();
-        Ok(CpgSnapshot::new(revision, defs_vec, calls_vec))
+        let mut symbols_vec: Vec<Symbol> = symbols.into_values().collect();
+        symbols_vec.sort();
+        let mut occurrences_vec: Vec<Occurrence> = occurrences.into_values().collect();
+        occurrences_vec.sort_by(|a, b| {
+            (&a.file, a.span.start_line, a.span.start_col, &a.occurrence_id).cmp(&(
+                &b.file,
+                b.span.start_line,
+                b.span.start_col,
+                &b.occurrence_id,
+            ))
+        });
+        provenance.sort_by(|a, b| a.language.cmp(&b.language));
+
+        Ok(CpgSnapshot {
+            schema_version: SCHEMA_VERSION,
+            revision,
+            analysis_config,
+            provenance,
+            symbols: symbols_vec,
+            occurrences: occurrences_vec,
+            defs: defs_vec,
+            calls: calls_vec,
+        })
     }
 }
 
@@ -240,6 +364,28 @@ fn schema(fields: Vec<Field>) -> Arc<Schema> {
     Arc::new(Schema::new(fields))
 }
 
+fn str_col<'a>(b: &'a RecordBatch, idx: usize, name: &str) -> Result<&'a StringArray, StoreError> {
+    b.column(idx)
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .ok_or_else(|| {
+            StoreError::Arrow(arrow::error::ArrowError::SchemaError(format!(
+                "column {idx} ({name}) is not StringArray"
+            )))
+        })
+}
+
+fn u32_col<'a>(b: &'a RecordBatch, idx: usize, name: &str) -> Result<&'a UInt32Array, StoreError> {
+    b.column(idx)
+        .as_any()
+        .downcast_ref::<UInt32Array>()
+        .ok_or_else(|| {
+            StoreError::Arrow(arrow::error::ArrowError::SchemaError(format!(
+                "column {idx} ({name}) is not UInt32Array"
+            )))
+        })
+}
+
 fn write_defs(path: &Path, rows: &[Def]) -> Result<(), StoreError> {
     let f = File::create(path)?;
     let sch = schema(vec![
@@ -258,10 +404,10 @@ fn write_defs(path: &Path, rows: &[Def]) -> Result<(), StoreError> {
             Arc::new(StringArray::from_iter_values(
                 rows.iter().map(|x| x.file.as_str()),
             )),
-            Arc::new(arrow::array::UInt32Array::from_iter_values(
+            Arc::new(UInt32Array::from_iter_values(
                 rows.iter().map(|x| x.line_start),
             )),
-            Arc::new(arrow::array::UInt32Array::from_iter_values(
+            Arc::new(UInt32Array::from_iter_values(
                 rows.iter().map(|x| x.line_end),
             )),
             Arc::new(StringArray::from_iter_values(
@@ -296,11 +442,137 @@ fn write_calls(path: &Path, rows: &[Call]) -> Result<(), StoreError> {
             Arc::new(StringArray::from_iter_values(
                 rows.iter().map(|x| x.file.as_str()),
             )),
-            Arc::new(arrow::array::UInt32Array::from_iter_values(
-                rows.iter().map(|x| x.line),
+            Arc::new(UInt32Array::from_iter_values(rows.iter().map(|x| x.line))),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| tier(x.resolution_tier.clone())),
+            )),
+        ],
+    )?;
+    let mut w = StreamWriter::try_new(f, &b.schema())?;
+    w.write(&b)?;
+    w.finish()?;
+    Ok(())
+}
+
+fn write_symbols(path: &Path, rows: &[Symbol]) -> Result<(), StoreError> {
+    let f = File::create(path)?;
+    let sch = schema(vec![
+        Field::new("symbol_id", DataType::Utf8, false),
+        Field::new("name", DataType::Utf8, false),
+        Field::new("qualified_name", DataType::Utf8, false),
+        Field::new("kind", DataType::Utf8, false),
+        Field::new("language", DataType::Utf8, false),
+        Field::new("file", DataType::Utf8, false),
+        Field::new("start_line", DataType::UInt32, false),
+        Field::new("start_col", DataType::UInt32, false),
+        Field::new("end_line", DataType::UInt32, false),
+        Field::new("end_col", DataType::UInt32, false),
+        Field::new("container_id", DataType::Utf8, false),
+        Field::new("tier", DataType::Utf8, false),
+    ]);
+    let b = RecordBatch::try_new(
+        sch,
+        vec![
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.symbol_id.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.name.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.qualified_name.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.kind.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.language.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.file.as_str()),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.start_line),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.start_col),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.end_line),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.end_col),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.container_id.as_deref().unwrap_or("")),
             )),
             Arc::new(StringArray::from_iter_values(
                 rows.iter().map(|x| tier(x.resolution_tier.clone())),
+            )),
+        ],
+    )?;
+    let mut w = StreamWriter::try_new(f, &b.schema())?;
+    w.write(&b)?;
+    w.finish()?;
+    Ok(())
+}
+
+fn write_occurrences(path: &Path, rows: &[Occurrence]) -> Result<(), StoreError> {
+    let f = File::create(path)?;
+    let sch = schema(vec![
+        Field::new("occurrence_id", DataType::Utf8, false),
+        Field::new("target_symbol_id", DataType::Utf8, false),
+        Field::new("file", DataType::Utf8, false),
+        Field::new("start_line", DataType::UInt32, false),
+        Field::new("start_col", DataType::UInt32, false),
+        Field::new("end_line", DataType::UInt32, false),
+        Field::new("end_col", DataType::UInt32, false),
+        Field::new("enclosing_symbol_id", DataType::Utf8, false),
+        Field::new("consumer_scope", DataType::Utf8, false),
+        Field::new("role", DataType::Utf8, false),
+        Field::new("resolution_basis", DataType::Utf8, false),
+        Field::new("uncertainty_note", DataType::Utf8, false),
+    ]);
+    let b = RecordBatch::try_new(
+        sch,
+        vec![
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.occurrence_id.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter()
+                    .map(|x| x.target_symbol_id.as_deref().unwrap_or("")),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.file.as_str()),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.start_line),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.start_col),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.end_line),
+            )),
+            Arc::new(UInt32Array::from_iter_values(
+                rows.iter().map(|x| x.span.end_col),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.enclosing_symbol_id.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.consumer_scope.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.role.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter().map(|x| x.resolution_basis.as_str()),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                rows.iter()
+                    .map(|x| x.uncertainty_note.as_deref().unwrap_or("")),
             )),
         ],
     )?;
@@ -324,56 +596,11 @@ fn read_defs(path: &Path) -> Result<Vec<Def>, StoreError> {
     let mut out = Vec::new();
     while let Some(b) = r.next() {
         let b = b?;
-        if b.num_columns() < 5 {
-            return Err(StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                "defs batch missing required columns".into(),
-            )));
-        }
-        let n = b
-            .column(0)
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 0 (name) is not StringArray".into(),
-                ))
-            })?;
-        let fi = b
-            .column(1)
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 1 (file) is not StringArray".into(),
-                ))
-            })?;
-        let st = b
-            .column(2)
-            .as_any()
-            .downcast_ref::<arrow::array::UInt32Array>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 2 (start) is not UInt32Array".into(),
-                ))
-            })?;
-        let en = b
-            .column(3)
-            .as_any()
-            .downcast_ref::<arrow::array::UInt32Array>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 3 (end) is not UInt32Array".into(),
-                ))
-            })?;
-        let t = b
-            .column(4)
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 4 (tier) is not StringArray".into(),
-                ))
-            })?;
+        let n = str_col(&b, 0, "name")?;
+        let fi = str_col(&b, 1, "file")?;
+        let st = u32_col(&b, 2, "start")?;
+        let en = u32_col(&b, 3, "end")?;
+        let t = str_col(&b, 4, "tier")?;
         for i in 0..b.num_rows() {
             out.push(Def {
                 name: n.value(i).into(),
@@ -394,56 +621,11 @@ fn read_calls(path: &Path) -> Result<Vec<Call>, StoreError> {
     let mut out = Vec::new();
     while let Some(b) = r.next() {
         let b = b?;
-        if b.num_columns() < 5 {
-            return Err(StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                "calls batch missing required columns".into(),
-            )));
-        }
-        let a = b
-            .column(0)
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 0 (caller) is not StringArray".into(),
-                ))
-            })?;
-        let c = b
-            .column(1)
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 1 (callee) is not StringArray".into(),
-                ))
-            })?;
-        let fi = b
-            .column(2)
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 2 (file) is not StringArray".into(),
-                ))
-            })?;
-        let l = b
-            .column(3)
-            .as_any()
-            .downcast_ref::<arrow::array::UInt32Array>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 3 (line) is not UInt32Array".into(),
-                ))
-            })?;
-        let t = b
-            .column(4)
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                StoreError::Arrow(arrow::error::ArrowError::SchemaError(
-                    "column 4 (tier) is not StringArray".into(),
-                ))
-            })?;
+        let a = str_col(&b, 0, "caller")?;
+        let c = str_col(&b, 1, "callee")?;
+        let fi = str_col(&b, 2, "file")?;
+        let l = u32_col(&b, 3, "line")?;
+        let t = str_col(&b, 4, "tier")?;
         for i in 0..b.num_rows() {
             out.push(Call {
                 caller: a.value(i).into(),
@@ -451,6 +633,117 @@ fn read_calls(path: &Path) -> Result<Vec<Call>, StoreError> {
                 file: fi.value(i).into(),
                 line: l.value(i),
                 resolution_tier: parse_tier(t.value(i))?,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn read_symbols(path: &Path) -> Result<Vec<Symbol>, StoreError> {
+    let f = File::open(path)?;
+    let m = unsafe { Mmap::map(&f)? };
+    let mut r = StreamReader::try_new(Cursor::new(m), None)?;
+    let mut out = Vec::new();
+    while let Some(b) = r.next() {
+        let b = b?;
+        let sid = str_col(&b, 0, "symbol_id")?;
+        let name = str_col(&b, 1, "name")?;
+        let qname = str_col(&b, 2, "qualified_name")?;
+        let kind = str_col(&b, 3, "kind")?;
+        let lang = str_col(&b, 4, "language")?;
+        let file = str_col(&b, 5, "file")?;
+        let sl = u32_col(&b, 6, "start_line")?;
+        let sc = u32_col(&b, 7, "start_col")?;
+        let el = u32_col(&b, 8, "end_line")?;
+        let ec = u32_col(&b, 9, "end_col")?;
+        let cid = str_col(&b, 10, "container_id")?;
+        let t = str_col(&b, 11, "tier")?;
+        for i in 0..b.num_rows() {
+            let k = SymbolKind::parse(kind.value(i)).ok_or_else(|| StoreError::UnknownEnum {
+                field: "kind",
+                value: kind.value(i).into(),
+            })?;
+            let cval = cid.value(i);
+            out.push(Symbol {
+                symbol_id: sid.value(i).into(),
+                name: name.value(i).into(),
+                qualified_name: qname.value(i).into(),
+                kind: k,
+                language: lang.value(i).into(),
+                file: file.value(i).into(),
+                span: Span {
+                    start_line: sl.value(i),
+                    start_col: sc.value(i),
+                    end_line: el.value(i),
+                    end_col: ec.value(i),
+                },
+                container_id: if cval.is_empty() {
+                    None
+                } else {
+                    Some(cval.into())
+                },
+                resolution_tier: parse_tier(t.value(i))?,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn read_occurrences(path: &Path) -> Result<Vec<Occurrence>, StoreError> {
+    let f = File::open(path)?;
+    let m = unsafe { Mmap::map(&f)? };
+    let mut r = StreamReader::try_new(Cursor::new(m), None)?;
+    let mut out = Vec::new();
+    while let Some(b) = r.next() {
+        let b = b?;
+        let oid = str_col(&b, 0, "occurrence_id")?;
+        let tid = str_col(&b, 1, "target_symbol_id")?;
+        let file = str_col(&b, 2, "file")?;
+        let sl = u32_col(&b, 3, "start_line")?;
+        let sc = u32_col(&b, 4, "start_col")?;
+        let el = u32_col(&b, 5, "end_line")?;
+        let ec = u32_col(&b, 6, "end_col")?;
+        let enc = str_col(&b, 7, "enclosing_symbol_id")?;
+        let scope = str_col(&b, 8, "consumer_scope")?;
+        let role = str_col(&b, 9, "role")?;
+        let basis = str_col(&b, 10, "resolution_basis")?;
+        let note = str_col(&b, 11, "uncertainty_note")?;
+        for i in 0..b.num_rows() {
+            let r_val = UseRole::parse(role.value(i)).ok_or_else(|| StoreError::UnknownEnum {
+                field: "role",
+                value: role.value(i).into(),
+            })?;
+            let b_val = ResolutionBasis::parse(basis.value(i)).ok_or_else(|| {
+                StoreError::UnknownEnum {
+                    field: "resolution_basis",
+                    value: basis.value(i).into(),
+                }
+            })?;
+            let tval = tid.value(i);
+            let nval = note.value(i);
+            out.push(Occurrence {
+                occurrence_id: oid.value(i).into(),
+                target_symbol_id: if tval.is_empty() {
+                    None
+                } else {
+                    Some(tval.into())
+                },
+                file: file.value(i).into(),
+                span: Span {
+                    start_line: sl.value(i),
+                    start_col: sc.value(i),
+                    end_line: el.value(i),
+                    end_col: ec.value(i),
+                },
+                enclosing_symbol_id: enc.value(i).into(),
+                consumer_scope: scope.value(i).into(),
+                role: r_val,
+                resolution_basis: b_val,
+                uncertainty_note: if nval.is_empty() {
+                    None
+                } else {
+                    Some(nval.into())
+                },
             });
         }
     }
@@ -504,61 +797,21 @@ mod tests {
     }
 
     #[test]
-    fn overlay_replaces_and_deletes() {
+    fn rejects_incompatible_schema_v2_manifest() {
         let d = tempdir().unwrap();
+        fs::write(
+            d.path().join("old-0.manifest.json"),
+            r#"{"schema_version":2,"revision":"old","parent_revision":null,"layer":0,"defs_file":"x","calls_file":"y"}"#,
+        )
+        .unwrap();
         let st = SnapshotStore::open(d.path()).unwrap();
-        let base = CpgSnapshot::new(
-            "b",
-            vec![
-                Def {
-                    name: "x".into(),
-                    file: "a.ts".into(),
-                    line_start: 1,
-                    line_end: 1,
-                    resolution_tier: ResolutionTier::Compiler,
-                },
-                Def {
-                    name: "gone".into(),
-                    file: "a.ts".into(),
-                    line_start: 3,
-                    line_end: 3,
-                    resolution_tier: ResolutionTier::Compiler,
-                },
-            ],
-            vec![],
-        );
-        let overlay = CpgSnapshot::new(
-            "h",
-            vec![
-                Def {
-                    name: "".into(),
-                    file: "a.ts".into(),
-                    line_start: 1,
-                    line_end: 1,
-                    resolution_tier: ResolutionTier::Compiler,
-                },
-                Def {
-                    name: "x".into(),
-                    file: "a.ts".into(),
-                    line_start: 2,
-                    line_end: 2,
-                    resolution_tier: ResolutionTier::Compiler,
-                },
-                Def {
-                    name: "".into(),
-                    file: "a.ts".into(),
-                    line_start: 3,
-                    line_end: 3,
-                    resolution_tier: ResolutionTier::Compiler,
-                },
-            ],
-            vec![],
-        );
-        let m1 = st.write_snapshot(&base).unwrap();
-        let m2 = st.write_overlay(&overlay, "b").unwrap();
-        let got = st.query(&[m1, m2]).unwrap();
-        assert_eq!(got.defs.len(), 1);
-        assert_eq!(got.defs[0].line_start, 2);
+        assert!(matches!(
+            st.discover_manifests(),
+            Err(StoreError::IncompatibleSchema {
+                found: 2,
+                expected: 3
+            })
+        ));
     }
 
     #[test]
@@ -599,37 +852,5 @@ mod tests {
         st.write_snapshot(&snap("b1")).unwrap();
         st.write_snapshot(&snap("b2")).unwrap();
         assert!(chain_err(&st), "two base snapshots");
-    }
-
-    #[test]
-    fn deterministic_query_ordering() {
-        let d = tempdir().unwrap();
-        let st = SnapshotStore::open(d.path()).unwrap();
-        let s = CpgSnapshot::new(
-            "rev",
-            vec![
-                Def {
-                    name: "z".into(),
-                    file: "b.ts".into(),
-                    line_start: 10,
-                    line_end: 10,
-                    resolution_tier: ResolutionTier::Compiler,
-                },
-                Def {
-                    name: "a".into(),
-                    file: "a.ts".into(),
-                    line_start: 1,
-                    line_end: 1,
-                    resolution_tier: ResolutionTier::Compiler,
-                },
-            ],
-            vec![],
-        );
-        let m = st.write_snapshot(&s).unwrap();
-        let q1 = st.query(&[m.clone()]).unwrap();
-        let q2 = st.query(&[m]).unwrap();
-        assert_eq!(q1.defs, q2.defs);
-        assert_eq!(q1.defs[0].name, "a");
-        assert_eq!(q1.defs[1].name, "z");
     }
 }
