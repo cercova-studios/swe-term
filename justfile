@@ -52,8 +52,9 @@ experiment-validate id:
 experiment-ready id:
     go run ./cmd/experimentctl ready {{quote(id)}}
 
-experiment-digest id:
-    go run ./cmd/experimentctl digest {{quote(id)}}
+# For a generated source, pass the generator's output directory as `out`.
+experiment-digest id out="":
+    go run ./cmd/experimentctl digest {{quote(id)}} {{ if out == "" { "" } else { quote(out) } }}
 
 experiment-list:
     go run ./cmd/experimentctl list

@@ -152,6 +152,14 @@ the digest. Symlinks and non-regular files fail closed, including a source root
 that is itself a symlink, so a fixture cannot escape its declared tree.
 `experiment-ready` recomputes this digest for `directory` sources.
 
+A `generated` source's digest is the same directory digest taken over the
+generator's output: run the generator into a new directory, then
+`just experiment-digest <id> <output-dir>`. The ready gate cannot rerun a
+generator; it checks that `source.locator` names a regular file inside the
+specification. The experiment's runner must regenerate into a fresh directory
+and abort before any trial when that output's digest differs from
+`source.content_digest`.
+
 ## Isolation rules
 
 The experiment contract is VCS-neutral. `source.kind` chooses how input is
@@ -188,6 +196,23 @@ An experiment may influence the harness only when:
 Agents may prepare evidence and propose a decision. They may not promote their
 own result into an architectural invariant, alter the frozen corpus after seeing
 results, or average away a safety-critical failure.
+
+## Archiving a finished experiment
+
+Once an experiment's evidence is published, its specification and curated
+evidence leave `main`:
+
+1. Commit the curated evidence on top of the commit the runs used, push it, and
+   tag that commit `experiments/<id>/<revision>`. The tag keeps every runner,
+   fixture and evidence file reachable.
+2. Attach a `reproduce.md` artifact to the experiment's issue. It lists the
+   pinned inputs, the steps from a fresh clone at the tag, and a link to every
+   file at the tag.
+3. Remove `experiments/specs/<id>/` and `experiments/evidence/<id>/` from
+   `main` in a PR.
+
+Keep an experiment in the tree only while a live check reads it, such as a
+corpus lock that a test verifies.
 
 ## Cleanup
 
