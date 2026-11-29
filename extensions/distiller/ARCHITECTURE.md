@@ -178,7 +178,7 @@ src/
   HTTP(S) assets are streamed with a 10-second request timeout, five redirects and
   the same byte caps in URL/file modes. Stdin permits only inline data images.
   Images have a white CSS backing so transparent black labels remain readable in
-  dark reader themes. Source image bytes and animation frames are unchanged.
+  dark reader themes. The backing is CSS only; it does not alter image data.
   Decoding caps dimensions at 12000 per axis and allocations at 128 MiB; WebP
   becomes lossless PNG. Unsupported media fail explicitly. Dates are normalized
   to ISO dates; unparseable dates are omitted. Paragraph/list-item/figure/table IDs become inline anchors because Pandoc drops

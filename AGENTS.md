@@ -67,9 +67,9 @@ revision truth; verify all tool output in current source and tests.
 <rule>
 For normal `swe-term` work, scope searches to tracked source plus intentional
 dirty changes. Exclude `.codesearch.db/`, `.demongrep.db/`, `.reflex/`, `target/`,
-and local comparison checkouts such as `claude-code/`, `claw-code/`, `codex/`,
+and local comparison checkouts such as `claude-code/`, `codex/`,
 `deepagents/`, `deepseek-harness/`, `flue/`, `oh-my-pi/`, `opencode/`,
-`pi-mono/`, `prime-agent/`, `pi/`, and `codesearch/` unless the task explicitly
+`prime-agent/`, `pi/`, and `codesearch/` unless the task explicitly
 targets those artifacts or frameworks. Apply the same exclusions as FFF MCP
 constraints when using its ranked file/content tools.
 </rule>
