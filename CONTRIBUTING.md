@@ -22,8 +22,9 @@ The flake provides `go`, `just`, `jj`, `gh`, `rustc`, and `cargo`. It does not i
 **Manual:**
 
 1. Go at the version in `go.mod`
-2. `just`, `jj`, and `gh` on `PATH`
-3. Then:
+2. A stable Rust toolchain with `cargo`, for the `engine/` tests in `just ci`
+3. `just`, `jj`, and `gh` on `PATH`
+4. Then:
 
 ```sh
 just setup
