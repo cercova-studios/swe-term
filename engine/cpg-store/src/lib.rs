@@ -204,11 +204,30 @@ impl SnapshotStore {
         manifests: &[Manifest],
         revision: &str,
     ) -> Result<CpgSnapshot, StoreError> {
-        let pos = manifests
+        let by_rev: HashMap<&str, &Manifest> = manifests
             .iter()
-            .rposition(|m| m.revision == revision)
-            .ok_or_else(|| StoreError::RevisionNotFound(revision.to_string()))?;
-        self.query(&manifests[..=pos])
+            .map(|m| (m.revision.as_str(), m))
+            .collect();
+        let mut chain: Vec<Manifest> = Vec::new();
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut curr = revision;
+        loop {
+            if !seen.insert(curr) {
+                return Err(StoreError::InvalidRevision(format!(
+                    "manifest cycle involving revision '{curr}'"
+                )));
+            }
+            let m = by_rev
+                .get(curr)
+                .ok_or_else(|| StoreError::RevisionNotFound(curr.to_string()))?;
+            chain.push((*m).clone());
+            match m.parent_revision.as_deref() {
+                Some(parent) => curr = parent,
+                None => break,
+            }
+        }
+        chain.reverse();
+        self.query(&chain)
     }
 
     pub fn query(&self, manifests: &[Manifest]) -> Result<CpgSnapshot, StoreError> {
@@ -365,6 +384,14 @@ fn schema(fields: Vec<Field>) -> Arc<Schema> {
 }
 
 fn str_col<'a>(b: &'a RecordBatch, idx: usize, name: &str) -> Result<&'a StringArray, StoreError> {
+    if idx >= b.num_columns() {
+        return Err(StoreError::Arrow(arrow::error::ArrowError::SchemaError(
+            format!(
+                "missing column {idx} ({name}): batch has {} columns",
+                b.num_columns()
+            ),
+        )));
+    }
     b.column(idx)
         .as_any()
         .downcast_ref::<StringArray>()
@@ -376,6 +403,14 @@ fn str_col<'a>(b: &'a RecordBatch, idx: usize, name: &str) -> Result<&'a StringA
 }
 
 fn u32_col<'a>(b: &'a RecordBatch, idx: usize, name: &str) -> Result<&'a UInt32Array, StoreError> {
+    if idx >= b.num_columns() {
+        return Err(StoreError::Arrow(arrow::error::ArrowError::SchemaError(
+            format!(
+                "missing column {idx} ({name}): batch has {} columns",
+                b.num_columns()
+            ),
+        )));
+    }
     b.column(idx)
         .as_any()
         .downcast_ref::<UInt32Array>()

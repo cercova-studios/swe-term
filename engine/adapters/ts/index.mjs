@@ -19,18 +19,29 @@ function sha256Hex(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
+function isInsideRoot(rootAbs, filePath) {
+  const rel = path.relative(rootAbs, filePath);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
 function toRelPosix(rootAbs, filePath) {
   return path.relative(rootAbs, filePath).split(path.sep).join("/");
 }
 
+/** Emits 1-based line and 1-based UTF-8 byte columns matching Go's token.Position. */
 function makeSpan(sf, node) {
-  const start = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-  const end = sf.getLineAndCharacterOfPosition(node.getEnd());
+  const text = sf.text;
+  const startPos = node.getStart(sf);
+  const endPos = node.getEnd();
+  const start = sf.getLineAndCharacterOfPosition(startPos);
+  const end = sf.getLineAndCharacterOfPosition(endPos);
+  const startLineStart = sf.getPositionOfLineAndCharacter(start.line, 0);
+  const endLineStart = sf.getPositionOfLineAndCharacter(end.line, 0);
   return {
     start_line: start.line + 1,
-    start_col: start.character + 1,
+    start_col: Buffer.byteLength(text.slice(startLineStart, startPos), "utf8") + 1,
     end_line: end.line + 1,
-    end_col: end.character + 1,
+    end_col: Buffer.byteLength(text.slice(endLineStart, endPos), "utf8") + 1,
   };
 }
 
@@ -49,6 +60,18 @@ function indexTypeScript(rootAbs, revision) {
     ts.sys,
     path.dirname(configPath)
   );
+
+  const coverageGaps = [];
+  let scopeComplete = true;
+  for (const d of parsed.errors || []) {
+    if (d.category === ts.DiagnosticCategory.Error) {
+      scopeComplete = false;
+      coverageGaps.push(
+        `tsconfig diagnostic: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`
+      );
+    }
+  }
+
   const program = ts.createProgram({
     rootNames: parsed.fileNames,
     options: parsed.options,
@@ -56,8 +79,6 @@ function indexTypeScript(rootAbs, revision) {
   const checker = program.getTypeChecker();
 
   const diagnostics = ts.getPreEmitDiagnostics(program);
-  const coverageGaps = [];
-  let scopeComplete = true;
   for (const d of diagnostics) {
     if (d.category === ts.DiagnosticCategory.Error) {
       scopeComplete = false;
@@ -69,7 +90,7 @@ function indexTypeScript(rootAbs, revision) {
 
   const projectFiles = program
     .getSourceFiles()
-    .filter((sf) => !sf.isDeclarationFile && sf.fileName.startsWith(rootAbs));
+    .filter((sf) => !sf.isDeclarationFile && isInsideRoot(rootAbs, sf.fileName));
 
   const coveredFiles = [];
   for (const sf of projectFiles) {
@@ -91,7 +112,7 @@ function indexTypeScript(rootAbs, revision) {
     const decl = resolved.valueDeclaration || (resolved.declarations && resolved.declarations[0]);
     if (!decl) return null;
     const sf = decl.getSourceFile();
-    if (!sf || sf.isDeclarationFile || !sf.fileName.startsWith(rootAbs)) return null;
+    if (!sf || sf.isDeclarationFile || !isInsideRoot(rootAbs, sf.fileName)) return null;
     const rel = toRelPosix(rootAbs, sf.fileName);
 
     let name = resolved.getName();
@@ -105,9 +126,23 @@ function indexTypeScript(rootAbs, revision) {
       kind = "interface";
     } else if (ts.isTypeAliasDeclaration(decl) && decl.name) {
       kind = "type";
+    } else if (ts.isEnumDeclaration(decl) && decl.name) {
+      kind = "type";
+    } else if (ts.isEnumMember(decl)) {
+      kind = "field";
+      if (decl.parent && decl.parent.name) {
+        containerName = decl.parent.name.getText(sf);
+      }
+    } else if (ts.isModuleDeclaration(decl) && decl.name) {
+      kind = "module";
     } else if (ts.isFunctionDeclaration(decl) && decl.name) {
       kind = "function";
-    } else if (ts.isMethodDeclaration(decl) || ts.isMethodSignature(decl)) {
+    } else if (
+      ts.isMethodDeclaration(decl) ||
+      ts.isMethodSignature(decl) ||
+      ts.isGetAccessorDeclaration(decl) ||
+      ts.isSetAccessorDeclaration(decl)
+    ) {
       kind = "method";
       if (decl.parent && decl.parent.name) {
         containerName = decl.parent.name.getText(sf);
@@ -130,7 +165,11 @@ function indexTypeScript(rootAbs, revision) {
       ts.isVariableStatement(decl.parent.parent) &&
       ts.isSourceFile(decl.parent.parent.parent)
     ) {
-      kind = "variable";
+      kind =
+        decl.initializer &&
+        (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
+          ? "function"
+          : "variable";
     } else {
       return null;
     }
@@ -165,7 +204,6 @@ function indexTypeScript(rootAbs, revision) {
   }
 
   function registerDecl(decl) {
-    let sym = null;
     if (ts.isConstructorDeclaration(decl)) {
       const sf = decl.getSourceFile();
       const rel = toRelPosix(rootAbs, sf.fileName);
@@ -187,9 +225,7 @@ function indexTypeScript(rootAbs, revision) {
       symbolsMap.set(symbol_id, s);
       return symbol_id;
     }
-    if (decl.name) {
-      sym = checker.getSymbolAtLocation(decl.name);
-    }
+    const sym = decl.name ? checker.getSymbolAtLocation(decl.name) : null;
     const info = canonicalSymbolInfo(sym);
     if (!info) return null;
     symbolsMap.set(info.symbol.symbol_id, info.symbol);
@@ -216,6 +252,43 @@ function indexTypeScript(rootAbs, revision) {
     return false;
   }
 
+  function emitResolvedOccurrence(sf, rel, spanNode, exprNode, info, enclosing, isImport, isType) {
+    symbolsMap.set(info.symbol.symbol_id, info.symbol);
+    const span = makeSpan(sf, spanNode);
+    let role = "read";
+    let basis = info.isInterfaceMember ? "compiler_interface_static" : "compiler_static";
+    let uncertainty_note = info.isInterfaceMember
+      ? `static call on TypeScript interface member ${info.symbol.name}; runtime concrete targets are separate facts`
+      : undefined;
+
+    if (isImport) {
+      role = "import";
+      basis = "compiler_static";
+      uncertainty_note = undefined;
+    } else if (isType) {
+      role = "type_ref";
+      basis = "compiler_static";
+      uncertainty_note = undefined;
+    } else if (ts.isCallExpression(exprNode.parent) && exprNode.parent.expression === exprNode) {
+      role = "call";
+    } else if (isWriteTarget(exprNode)) {
+      role = "write";
+    }
+
+    const occId = `${rel}:${span.start_line}:${span.start_col}:${span.end_line}:${span.end_col}:${role}:${info.symbol.symbol_id}`;
+    occMap.set(occId, {
+      occurrence_id: occId,
+      target_symbol_id: info.symbol.symbol_id,
+      file: rel,
+      span,
+      enclosing_symbol_id: enclosing,
+      consumer_scope: rel,
+      role,
+      resolution_basis: basis,
+      ...(uncertainty_note ? { uncertainty_note } : {}),
+    });
+  }
+
   for (const sf of projectFiles) {
     const rel = toRelPosix(rootAbs, sf.fileName);
     const moduleScope = `${rel}::<module>`;
@@ -227,9 +300,14 @@ function indexTypeScript(rootAbs, revision) {
         ts.isClassDeclaration(node) ||
         ts.isInterfaceDeclaration(node) ||
         ts.isTypeAliasDeclaration(node) ||
+        ts.isEnumDeclaration(node) ||
+        ts.isEnumMember(node) ||
+        ts.isModuleDeclaration(node) ||
         ts.isFunctionDeclaration(node) ||
         ts.isMethodDeclaration(node) ||
         ts.isMethodSignature(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node) ||
         ts.isConstructorDeclaration(node) ||
         ts.isPropertyDeclaration(node) ||
         ts.isPropertySignature(node) ||
@@ -244,25 +322,53 @@ function indexTypeScript(rootAbs, revision) {
           sid &&
           (ts.isFunctionDeclaration(node) ||
             ts.isMethodDeclaration(node) ||
+            ts.isGetAccessorDeclaration(node) ||
+            ts.isSetAccessorDeclaration(node) ||
             ts.isConstructorDeclaration(node) ||
             ts.isClassDeclaration(node) ||
-            ts.isInterfaceDeclaration(node))
+            ts.isInterfaceDeclaration(node) ||
+            ts.isModuleDeclaration(node) ||
+            (ts.isVariableDeclaration(node) &&
+              node.initializer &&
+              (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))))
         ) {
           enclosingStack.push(sid);
           pushed = true;
         }
+      } else if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+        // Push a stable scope for anonymous or nested arrow/function expressions not already pushed by a module var.
+        const alreadyVarScoped =
+          ts.isVariableDeclaration(node.parent) &&
+          node.parent.initializer === node &&
+          node.parent.parent &&
+          node.parent.parent.parent &&
+          ts.isVariableStatement(node.parent.parent.parent) &&
+          ts.isSourceFile(node.parent.parent.parent.parent);
+        if (!alreadyVarScoped) {
+          const sp = makeSpan(sf, node);
+          const parentScope = enclosingStack[enclosingStack.length - 1];
+          const anonId = `${parentScope}@${sp.start_line}:${sp.start_col}`;
+          enclosingStack.push(anonId);
+          pushed = true;
+        }
       }
 
-      // Dynamic computed property access with non-literal runtime key: obj[key]
+      // ElementAccessExpression: handle both literal static property access (a["id"]) and dynamic keys (a[key]).
       if (ts.isElementAccessExpression(node)) {
         const arg = node.argumentExpression;
-        const isLiteral =
-          ts.isStringLiteral(arg) ||
-          ts.isNoSubstitutionTemplateLiteral(arg) ||
-          ts.isNumericLiteral(arg);
-        if (!isLiteral) {
+        const isStringLit = ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg);
+        const isNumLit = ts.isNumericLiteral(arg);
+        const enclosing = enclosingStack[enclosingStack.length - 1];
+        if (isStringLit || isNumLit) {
+          const propName = arg.text;
+          const objType = checker.getTypeAtLocation(node.expression);
+          const propSym = objType && objType.getProperty(propName);
+          const info = canonicalSymbolInfo(propSym);
+          if (info) {
+            emitResolvedOccurrence(sf, rel, arg, node, info, enclosing, false, false);
+          }
+        } else {
           const span = makeSpan(sf, node);
-          const enclosing = enclosingStack[enclosingStack.length - 1];
           const occId = `${rel}:${span.start_line}:${span.start_col}:${span.end_line}:${span.end_col}:dynamic_access:unresolved`;
           occMap.set(occId, {
             occurrence_id: occId,
@@ -285,9 +391,14 @@ function indexTypeScript(rootAbs, revision) {
           (ts.isClassDeclaration(parent) ||
             ts.isInterfaceDeclaration(parent) ||
             ts.isTypeAliasDeclaration(parent) ||
+            ts.isEnumDeclaration(parent) ||
+            ts.isEnumMember(parent) ||
+            ts.isModuleDeclaration(parent) ||
             ts.isFunctionDeclaration(parent) ||
             ts.isMethodDeclaration(parent) ||
             ts.isMethodSignature(parent) ||
+            ts.isGetAccessorDeclaration(parent) ||
+            ts.isSetAccessorDeclaration(parent) ||
             ts.isPropertyDeclaration(parent) ||
             ts.isPropertySignature(parent) ||
             ts.isVariableDeclaration(parent) ||
@@ -295,54 +406,19 @@ function indexTypeScript(rootAbs, revision) {
           parent.name === node;
 
         if (!isDeclName) {
-          const isImportSpec = ts.isImportSpecifier(parent) && parent.name === node;
+          const isImport =
+            (ts.isImportSpecifier(parent) && parent.name === node) ||
+            (ts.isImportClause(parent) && parent.name === node) ||
+            (ts.isNamespaceImport(parent) && parent.name === node);
+          const isType =
+            ts.isTypeReferenceNode(parent) || ts.isExpressionWithTypeArguments(parent);
           const sym = checker.getSymbolAtLocation(node);
           const info = canonicalSymbolInfo(sym);
           if (info) {
-            symbolsMap.set(info.symbol.symbol_id, info.symbol);
-            const span = makeSpan(sf, node);
             const enclosing = enclosingStack[enclosingStack.length - 1];
-
-            let role = "read";
-            let basis = info.isInterfaceMember
-              ? "compiler_interface_static"
-              : "compiler_static";
-            let uncertainty_note = info.isInterfaceMember
-              ? `static call on TypeScript interface member ${info.symbol.name}; runtime concrete targets are separate facts`
-              : undefined;
-
             const exprNode =
               ts.isPropertyAccessExpression(parent) && parent.name === node ? parent : node;
-
-            if (isImportSpec) {
-              role = "import";
-              basis = "compiler_static";
-              uncertainty_note = undefined;
-            } else if (
-              ts.isTypeReferenceNode(parent) ||
-              ts.isExpressionWithTypeArguments(parent)
-            ) {
-              role = "type_ref";
-              basis = "compiler_static";
-              uncertainty_note = undefined;
-            } else if (ts.isCallExpression(exprNode.parent) && exprNode.parent.expression === exprNode) {
-              role = "call";
-            } else if (isWriteTarget(exprNode)) {
-              role = "write";
-            }
-
-            const occId = `${rel}:${span.start_line}:${span.start_col}:${span.end_line}:${span.end_col}:${role}:${info.symbol.symbol_id}`;
-            occMap.set(occId, {
-              occurrence_id: occId,
-              target_symbol_id: info.symbol.symbol_id,
-              file: rel,
-              span,
-              enclosing_symbol_id: enclosing,
-              consumer_scope: rel,
-              role,
-              resolution_basis: basis,
-              ...(uncertainty_note ? { uncertainty_note } : {}),
-            });
+            emitResolvedOccurrence(sf, rel, node, exprNode, info, enclosing, isImport, isType);
           }
         }
       }
@@ -357,13 +433,13 @@ function indexTypeScript(rootAbs, revision) {
   }
 
   const symbols = Array.from(symbolsMap.values()).sort((a, b) =>
-    a.symbol_id.localeCompare(b.symbol_id)
+    a.symbol_id < b.symbol_id ? -1 : a.symbol_id > b.symbol_id ? 1 : 0
   );
   const occurrences = Array.from(occMap.values()).sort((a, b) => {
-    if (a.file !== b.file) return a.file.localeCompare(b.file);
+    if (a.file !== b.file) return a.file < b.file ? -1 : 1;
     if (a.span.start_line !== b.span.start_line) return a.span.start_line - b.span.start_line;
     if (a.span.start_col !== b.span.start_col) return a.span.start_col - b.span.start_col;
-    return a.occurrence_id.localeCompare(b.occurrence_id);
+    return a.occurrence_id < b.occurrence_id ? -1 : a.occurrence_id > b.occurrence_id ? 1 : 0;
   });
 
   coverageGaps.push(
@@ -377,7 +453,7 @@ function indexTypeScript(rootAbs, revision) {
       language: "typescript",
       adapter_name: "cpg-adapter-typescript",
       adapter_version: "0.1.0",
-      supported_roles: ["definition", "call", "read", "write", "type_ref", "import", "dynamic_access"],
+      supported_roles: ["call", "read", "write", "type_ref", "import", "dynamic_access"],
       covered_files: coveredFiles,
       scope_complete: scopeComplete,
       coverage_gaps: coverageGaps,

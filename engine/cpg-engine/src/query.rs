@@ -1,8 +1,8 @@
 use crate::EngineError;
 use cpg_schema::{
-    CpgSnapshot, DiffTarget, LookupRequest, LookupResponse, Occurrence, QueryStatus,
-    ResolutionBasis, ResolutionTier, RevisionDiffRequest, RevisionDiffResponse, Span, SpanExcerpt,
-    Symbol, SymbolKind, SymbolSelector, UseRole,
+    confine_path, extract_span_text, Call, CpgSnapshot, Def, DiffTarget, LookupRequest,
+    LookupResponse, Occurrence, QueryStatus, ResolutionBasis, ResolutionTier, RevisionDiffRequest,
+    RevisionDiffResponse, Span, SpanExcerpt, Symbol, SymbolKind, SymbolSelector, UseRole,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -269,14 +269,14 @@ pub fn diff_snapshots(
         }
     };
 
-    let base_sym_exists = base_id
+    let base_sym = base_id
         .as_deref()
-        .is_some_and(|id| base.symbols.iter().any(|s| s.symbol_id == id));
-    let head_sym_exists = head_id
+        .and_then(|id| base.symbols.iter().find(|s| s.symbol_id == id));
+    let head_sym = head_id
         .as_deref()
-        .is_some_and(|id| head.symbols.iter().any(|s| s.symbol_id == id));
+        .and_then(|id| head.symbols.iter().find(|s| s.symbol_id == id));
 
-    if !base_sym_exists || !head_sym_exists {
+    if base_sym.is_none() || head_sym.is_none() {
         return RevisionDiffResponse {
             status: QueryStatus::Ambiguous,
             base_symbol_id: base_id,
@@ -290,13 +290,17 @@ pub fn diff_snapshots(
             lost_consumer_scopes: vec![],
             retained_consumer_scopes: vec![],
             notes: vec![format!(
-                "symbol missing in one revision (base_exists={base_sym_exists}, head_exists={head_sym_exists}); supply an explicit pair if renamed or moved"
+                "symbol missing in one revision (base_exists={}, head_exists={}); supply an explicit pair if renamed or moved",
+                base_sym.is_some(),
+                head_sym.is_some()
             )],
         };
     }
 
-    let bid = base_id.as_deref().unwrap();
-    let hid = head_id.as_deref().unwrap();
+    let base_sym = base_sym.unwrap();
+    let head_sym = head_sym.unwrap();
+    let bid = base_sym.symbol_id.as_str();
+    let hid = head_sym.symbol_id.as_str();
 
     let base_occs: BTreeMap<String, Occurrence> = base
         .occurrences
@@ -353,11 +357,32 @@ pub fn diff_snapshots(
         .map(|o| o.consumer_scope.clone())
         .collect();
 
-    let scope_complete = base.provenance.iter().all(|p| p.scope_complete)
-        && head.provenance.iter().all(|p| p.scope_complete);
+    let base_prov_complete = !base.provenance.is_empty()
+        && base
+            .provenance
+            .iter()
+            .filter(|p| p.language == base_sym.language)
+            .all(|p| p.scope_complete)
+        && base.provenance.iter().any(|p| p.language == base_sym.language);
+    let head_prov_complete = !head.provenance.is_empty()
+        && head
+            .provenance
+            .iter()
+            .filter(|p| p.language == head_sym.language)
+            .all(|p| p.scope_complete)
+        && head.provenance.iter().any(|p| p.language == head_sym.language);
+    let compiler_resolved = base_sym.resolution_tier == ResolutionTier::Compiler
+        && head_sym.resolution_tier == ResolutionTier::Compiler;
+    let mut notes = Vec::new();
+    if !compiler_resolved {
+        notes.push("target symbol resolution_tier is not compiler; diff is partial".into());
+    }
+    if !base_prov_complete || !head_prov_complete {
+        notes.push("snapshot provenance is missing or incomplete; diff is partial".into());
+    }
 
     RevisionDiffResponse {
-        status: if scope_complete {
+        status: if base_prov_complete && head_prov_complete && compiler_resolved {
             QueryStatus::Complete
         } else {
             QueryStatus::Partial
@@ -372,7 +397,7 @@ pub fn diff_snapshots(
         gained_consumer_scopes: head_scopes.difference(&base_scopes).cloned().collect(),
         lost_consumer_scopes: base_scopes.difference(&head_scopes).cloned().collect(),
         retained_consumer_scopes: base_scopes.intersection(&head_scopes).cloned().collect(),
-        notes: vec![],
+        notes,
     }
 }
 
@@ -389,7 +414,8 @@ pub fn fetch_verified_span(
         .find(|fd| fd.file == file)
         .ok_or_else(|| EngineError::FileNotCovered(file.to_string()))?;
 
-    let bytes = fs::read(source_root.join(file))?;
+    let safe_path = confine_path(source_root, file)?;
+    let bytes = fs::read(&safe_path)?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     let actual_sha = hex::encode(hasher.finalize());
@@ -415,13 +441,15 @@ pub fn fetch_verified_span(
 
 /// Builds an incremental overlay from a clean head snapshot by emitting file-level
 /// tombstones for all invalidated files (changed files + their dependents) and
-/// inserting only the refreshed symbols and occurrences for those files.
+/// inserting only the refreshed symbols, occurrences, defs, and calls for those files.
 pub fn build_file_overlay(
     head_clean: &CpgSnapshot,
     invalidated_files: &BTreeSet<String>,
 ) -> CpgSnapshot {
     let mut symbols = Vec::new();
     let mut occurrences = Vec::new();
+    let mut defs = Vec::new();
+    let mut calls = Vec::new();
 
     for f in invalidated_files {
         symbols.push(Symbol {
@@ -456,6 +484,20 @@ pub fn build_file_overlay(
             resolution_basis: ResolutionBasis::CompilerStatic,
             uncertainty_note: None,
         });
+        defs.push(Def {
+            name: String::new(),
+            file: f.clone(),
+            line_start: 0,
+            line_end: 0,
+            resolution_tier: ResolutionTier::Compiler,
+        });
+        calls.push(Call {
+            caller: String::new(),
+            callee: String::new(),
+            file: f.clone(),
+            line: 0,
+            resolution_tier: ResolutionTier::Compiler,
+        });
     }
 
     for s in &head_clean.symbols {
@@ -468,6 +510,16 @@ pub fn build_file_overlay(
             occurrences.push(o.clone());
         }
     }
+    for d in &head_clean.defs {
+        if invalidated_files.contains(&d.file) {
+            defs.push(d.clone());
+        }
+    }
+    for c in &head_clean.calls {
+        if invalidated_files.contains(&c.file) {
+            calls.push(c.clone());
+        }
+    }
 
     CpgSnapshot {
         schema_version: head_clean.schema_version,
@@ -476,8 +528,8 @@ pub fn build_file_overlay(
         provenance: head_clean.provenance.clone(),
         symbols,
         occurrences,
-        defs: vec![],
-        calls: vec![],
+        defs,
+        calls,
     }
 }
 
@@ -492,34 +544,4 @@ fn span_contains(span: Span, line: u32, col: u32) -> bool {
         return false;
     }
     true
-}
-
-fn extract_span_text(lines: &[&str], span: Span) -> String {
-    if span.start_line == 0 || span.start_line as usize > lines.len() {
-        return String::new();
-    }
-    if span.start_line == span.end_line {
-        let line = lines[span.start_line as usize - 1];
-        let start = (span.start_col.saturating_sub(1) as usize).min(line.len());
-        let end = (span.end_col.saturating_sub(1) as usize).min(line.len());
-        if start <= end {
-            return line[start..end].to_string();
-        }
-        return String::new();
-    }
-    let mut parts = Vec::new();
-    let end_line = (span.end_line as usize).min(lines.len());
-    for lno in span.start_line as usize..=end_line {
-        let line = lines[lno - 1];
-        if lno == span.start_line as usize {
-            let start = (span.start_col.saturating_sub(1) as usize).min(line.len());
-            parts.push(&line[start..]);
-        } else if lno == end_line {
-            let end = (span.end_col.saturating_sub(1) as usize).min(line.len());
-            parts.push(&line[..end]);
-        } else {
-            parts.push(line);
-        }
-    }
-    parts.join("\n")
 }
