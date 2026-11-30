@@ -69,6 +69,8 @@ fn validate_filename(name: &str) -> Result<(), StoreError> {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Manifest {
     pub schema_version: u32,
+    #[serde(default)]
+    pub generation: u64,
     pub revision: String,
     #[serde(default)]
     pub analysis_config: String,
@@ -101,8 +103,30 @@ impl SnapshotStore {
         &self.root
     }
 
+    fn max_generation(&self) -> Result<u64, StoreError> {
+        let mut max_gen = 0u64;
+        if self.root.exists() {
+            for entry in fs::read_dir(&self.root)? {
+                let path = entry?.path();
+                if path.is_file() {
+                    if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                        if name.ends_with(".manifest.json") {
+                            let data = fs::read(&path)?;
+                            let m: Manifest = serde_json::from_slice(&data)?;
+                            if m.generation > max_gen {
+                                max_gen = m.generation;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(max_gen)
+    }
+
     pub fn write_snapshot(&self, snapshot: &CpgSnapshot) -> Result<Manifest, StoreError> {
-        self.write_layer(snapshot, None, 0)
+        let next_gen = self.max_generation()? + 1;
+        self.write_layer(snapshot, None, 0, next_gen)
     }
 
     pub fn write_overlay(
@@ -110,7 +134,8 @@ impl SnapshotStore {
         snapshot: &CpgSnapshot,
         parent: &str,
     ) -> Result<Manifest, StoreError> {
-        self.write_overlay_at_layer(snapshot, parent, 1)
+        let gen = self.max_generation()?.max(1);
+        self.write_overlay_at_layer(snapshot, parent, 1, gen)
     }
 
     pub fn write_overlay_at_layer(
@@ -118,8 +143,9 @@ impl SnapshotStore {
         snapshot: &CpgSnapshot,
         parent: &str,
         layer: u32,
+        generation: u64,
     ) -> Result<Manifest, StoreError> {
-        self.write_layer(snapshot, Some(parent), layer)
+        self.write_layer(snapshot, Some(parent), layer, generation)
     }
 
     fn write_layer(
@@ -127,6 +153,7 @@ impl SnapshotStore {
         s: &CpgSnapshot,
         parent: Option<&str>,
         layer: u32,
+        generation: u64,
     ) -> Result<Manifest, StoreError> {
         if s.schema_version != SCHEMA_VERSION {
             return Err(StoreError::IncompatibleSchema {
@@ -138,7 +165,7 @@ impl SnapshotStore {
         if let Some(p) = parent {
             validate_revision(p)?;
         }
-        let stem = format!("{}-{}", s.revision, layer);
+        let stem = format!("g{generation}-{}-{layer}", s.revision);
         let defs = format!("{stem}.defs.arrow");
         let calls = format!("{stem}.calls.arrow");
         let symbols = format!("{stem}.symbols.arrow");
@@ -156,6 +183,7 @@ impl SnapshotStore {
 
         let m = Manifest {
             schema_version: SCHEMA_VERSION,
+            generation,
             revision: s.revision.clone(),
             analysis_config: s.analysis_config.clone(),
             parent_revision: parent.map(str::to_owned),
@@ -196,6 +224,12 @@ impl SnapshotStore {
                 }
             }
         }
+        // A re-ingested base starts a new generation; older generations are dead history.
+        if let Some(max_gen) = manifests.iter().map(|m| m.generation).max() {
+            manifests.retain(|m| m.generation == max_gen);
+        }
+        // Within the live generation, replay base-first along parent_revision and refuse an
+        // ambiguous chain rather than guess an order.
         order_by_parent_chain(manifests)
     }
 
@@ -204,10 +238,15 @@ impl SnapshotStore {
         manifests: &[Manifest],
         revision: &str,
     ) -> Result<CpgSnapshot, StoreError> {
-        let by_rev: HashMap<&str, &Manifest> = manifests
-            .iter()
-            .map(|m| (m.revision.as_str(), m))
-            .collect();
+        let mut by_rev: HashMap<&str, &Manifest> = HashMap::new();
+        for m in manifests {
+            if by_rev.insert(m.revision.as_str(), m).is_some() {
+                return Err(StoreError::InvalidRevision(format!(
+                    "duplicate manifest for revision '{}' in generation {}",
+                    m.revision, m.generation
+                )));
+            }
+        }
         let mut chain: Vec<Manifest> = Vec::new();
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut curr = revision;
@@ -250,38 +289,43 @@ impl SnapshotStore {
             validate_filename(&m.occurrences_file)?;
             validate_filename(&m.provenance_file)?;
 
-            for d in read_defs(&self.root.join(&m.defs_file))? {
-                if d.name.is_empty() {
-                    defs.retain(|_, old: &mut Def| {
-                        !(old.file == d.file
-                            && (d.line_start == 0 || old.line_start == d.line_start))
-                    });
-                } else {
-                    defs.insert(d.key(), d);
-                }
+            // Two-pass application per layer: tombstones first, then live inserts,
+            // so row ordering within an overlay layer can never delete fresh rows.
+            let layer_defs = read_defs(&self.root.join(&m.defs_file))?;
+            for d in layer_defs.iter().filter(|d| d.name.is_empty()) {
+                defs.retain(|_, old: &mut Def| {
+                    !(old.file == d.file
+                        && (d.line_start == 0 || old.line_start == d.line_start))
+                });
             }
-            for c in read_calls(&self.root.join(&m.calls_file))? {
-                if c.callee.is_empty() {
-                    calls.retain(|_, old: &mut Call| {
-                        !(old.file == c.file && (c.line == 0 || old.line == c.line))
-                    });
-                } else {
-                    calls.insert(c.key(), c);
-                }
+            for d in layer_defs.into_iter().filter(|d| !d.name.is_empty()) {
+                defs.insert(d.key(), d);
             }
-            for sym in read_symbols(&self.root.join(&m.symbols_file))? {
-                if sym.name.is_empty() {
-                    symbols.retain(|_, old| old.file != sym.file);
-                } else {
-                    symbols.insert(sym.symbol_id.clone(), sym);
-                }
+
+            let layer_calls = read_calls(&self.root.join(&m.calls_file))?;
+            for c in layer_calls.iter().filter(|c| c.callee.is_empty()) {
+                calls.retain(|_, old: &mut Call| {
+                    !(old.file == c.file && (c.line == 0 || old.line == c.line))
+                });
             }
-            for occ in read_occurrences(&self.root.join(&m.occurrences_file))? {
-                if occ.occurrence_id.is_empty() {
-                    occurrences.retain(|_, old| old.file != occ.file);
-                } else {
-                    occurrences.insert(occ.occurrence_id.clone(), occ);
-                }
+            for c in layer_calls.into_iter().filter(|c| !c.callee.is_empty()) {
+                calls.insert(c.key(), c);
+            }
+
+            let layer_syms = read_symbols(&self.root.join(&m.symbols_file))?;
+            for sym in layer_syms.iter().filter(|s| s.name.is_empty()) {
+                symbols.retain(|_, old| old.file != sym.file);
+            }
+            for sym in layer_syms.into_iter().filter(|s| !s.name.is_empty()) {
+                symbols.insert(sym.symbol_id.clone(), sym);
+            }
+
+            let layer_occs = read_occurrences(&self.root.join(&m.occurrences_file))?;
+            for occ in layer_occs.iter().filter(|o| o.occurrence_id.is_empty()) {
+                occurrences.retain(|_, old| old.file != occ.file);
+            }
+            for occ in layer_occs.into_iter().filter(|o| !o.occurrence_id.is_empty()) {
+                occurrences.insert(occ.occurrence_id.clone(), occ);
             }
             let prov_bytes = fs::read(self.root.join(&m.provenance_file))?;
             let layer_prov: Vec<AnalysisProvenance> = serde_json::from_slice(&prov_bytes)?;
@@ -882,10 +926,12 @@ mod tests {
         st.write_overlay(&snap("h"), "missing").unwrap();
         assert!(chain_err(&st), "overlay whose parent is absent");
 
+        // write_snapshot starts a new generation, so a second base through the public API is a
+        // re-ingest, not an ambiguity. Two bases inside one generation still are.
         let two_bases = tempdir().unwrap();
         let st = SnapshotStore::open(two_bases.path()).unwrap();
-        st.write_snapshot(&snap("b1")).unwrap();
-        st.write_snapshot(&snap("b2")).unwrap();
-        assert!(chain_err(&st), "two base snapshots");
+        let b1 = st.write_snapshot(&snap("b1")).unwrap();
+        st.write_layer(&snap("b2"), None, 0, b1.generation).unwrap();
+        assert!(chain_err(&st), "two base snapshots in one generation");
     }
 }

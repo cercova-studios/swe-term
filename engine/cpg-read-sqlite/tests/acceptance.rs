@@ -1,4 +1,4 @@
-use cpg_engine::query::build_file_overlay;
+use cpg_engine::query::{build_file_overlay, compute_invalidated_files};
 use cpg_engine::Engine;
 use cpg_read_sqlite::{ProjectionOptions, ReadIndexError, SqliteReadIndex};
 use cpg_schema::{
@@ -234,7 +234,7 @@ fn acceptance_2_two_revision_diff_line_shift_untouched_rebind_and_incremental_pa
     )
     .unwrap();
 
-    for (lang, rev1_out, rev2_out, invalidated) in [
+    for (lang, rev1_out, rev2_out, changed, expected_rebind_dep, expected_untouched) in [
         (
             "go",
             run_go_adapter(&engine_root().join("fixtures/go/rev1"), "rev1"),
@@ -243,8 +243,9 @@ fn acceptance_2_two_revision_diff_line_shift_untouched_rebind_and_incremental_pa
                 "core/types.go",
                 "billing/billing.go",
                 "reporting/reporting.go",
-                "rebind/rebind.go",
             ],
+            "rebind/rebind.go",
+            "unrelated/unrelated.go",
         ),
         (
             "typescript",
@@ -254,16 +255,27 @@ fn acceptance_2_two_revision_diff_line_shift_untouched_rebind_and_incremental_pa
                 "src/core/types.ts",
                 "src/billing/billing.ts",
                 "src/reporting/reporting.ts",
-                "src/rebind/rebind.ts",
             ],
+            "src/rebind/rebind.ts",
+            "src/unrelated/unrelated.ts",
         ),
     ] {
         let snap1 = CpgSnapshot::from_adapter(rev1_out);
         let snap2_clean = CpgSnapshot::from_adapter(rev2_out);
 
-        // Build incremental overlay from invalidated files (changed + dependent files) and verify
-        // exact parity with clean rebuild.
-        let inv_set: BTreeSet<String> = invalidated.into_iter().map(String::from).collect();
+        // Compute invalidated files from ONLY the changed files: dependent `rebind` must be
+        // included automatically, while independent `unrelated` stays outside the overlay.
+        let changed_set: BTreeSet<String> = changed.into_iter().map(String::from).collect();
+        let inv_set = compute_invalidated_files(&snap1, &changed_set);
+        assert!(
+            inv_set.contains(expected_rebind_dep),
+            "{lang}: compute_invalidated_files missed dependent file {expected_rebind_dep}"
+        );
+        assert!(
+            !inv_set.contains(expected_untouched),
+            "{lang}: compute_invalidated_files unnecessarily invalidated independent file {expected_untouched}"
+        );
+
         let overlay = build_file_overlay(&snap2_clean, &inv_set);
 
         let dir = tempdir().unwrap();
@@ -291,6 +303,17 @@ fn acceptance_2_two_revision_diff_line_shift_untouched_rebind_and_incremental_pa
             })
             .unwrap();
         assert_eq!(diff.status, QueryStatus::Complete);
+        // Pure line shift in RenderBoth must NOT produce spurious added occurrences.
+        assert!(
+            diff.added_occurrences.is_empty(),
+            "{lang}: line shift produced spurious added_occurrences: {:?}",
+            diff.added_occurrences
+        );
+        assert_eq!(
+            diff.removed_occurrences.len(),
+            2,
+            "{lang}: expected exactly 2 removed occurrences (Summarize + Audit)"
+        );
 
         let to_vec = |v: &serde_json::Value| -> Vec<String> {
             v.as_array()
@@ -517,6 +540,52 @@ fn acceptance_3_uncertainty_and_explicit_status_contracts() {
     // Path confinement rejects parent traversal in fetch_span.
     let escape = cpg_schema::confine_path(&engine_root().join("fixtures/go/rev1"), "../rev2/go.mod");
     assert!(escape.is_err());
+
+    // Snapshot token changes when covered file content changes even at the same revision name.
+    let mut edited = go_snap.clone();
+    edited.provenance[0].covered_files[0].sha256 = "0000000000000000".into();
+    assert_ne!(go_snap.snapshot_token(), edited.snapshot_token());
+
+    // Reopening Engine after re-ingesting a fresh base picks the new base & config, not stale overlays.
+    let reopen_dir = tempdir().unwrap();
+    {
+        let mut e = Engine::open(reopen_dir.path()).unwrap();
+        let mut b1 = CpgSnapshot::new("rev1", vec![], vec![]);
+        b1.analysis_config = "cfg-old".into();
+        let mut o2 = CpgSnapshot::new("rev2", vec![], vec![]);
+        o2.analysis_config = "cfg-old".into();
+        let mut b9 = CpgSnapshot::new("rev9", vec![], vec![]);
+        b9.analysis_config = "cfg-new".into();
+        e.ingest_base(b1).unwrap();
+        e.commit_overlay("rev1", o2).unwrap();
+        e.ingest_base(b9).unwrap();
+    }
+    let reopened_eng = Engine::open(reopen_dir.path()).unwrap();
+    assert_eq!(reopened_eng.head(), Some("rev9"));
+    assert_eq!(reopened_eng.analysis_config(), Some("cfg-new"));
+
+    // Lookup by position inside a TypeScript constructor resolves the referenced field (`this.id`),
+    // not the enclosing constructor declaration.
+    let ctor_ref = ts_idx
+        .lookup(&LookupRequest {
+            revision: "rev1".into(),
+            analysis_config: None,
+            target: SymbolSelector::BySpan {
+                file: "src/core/types.ts".into(),
+                line: 8,
+                col: 10,
+            },
+            roles: vec![],
+            limit: None,
+            offset: 0,
+            expected_snapshot_token: None,
+        })
+        .unwrap();
+    assert_eq!(ctor_ref.status, QueryStatus::Complete);
+    assert_eq!(
+        ctor_ref.symbol.as_ref().map(|s| s.symbol_id.as_str()),
+        Some("ts:src/core/types.ts#Account.id")
+    );
 
     // SyntacticHeuristic symbol cannot establish zero uses as Complete.
     let mut heur_snap = go_snap.clone();

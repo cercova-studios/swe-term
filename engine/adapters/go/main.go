@@ -76,14 +76,18 @@ type AdapterOutput struct {
 }
 
 type goListPkg struct {
-	Dir        string   `json:"Dir"`
-	ImportPath string   `json:"ImportPath"`
-	Name       string   `json:"Name"`
-	GoFiles    []string `json:"GoFiles"`
-	CgoFiles   []string `json:"CgoFiles"`
-	Imports    []string `json:"Imports"`
-	Export     string   `json:"Export"`
-	Module     *struct {
+	Dir            string   `json:"Dir"`
+	ImportPath     string   `json:"ImportPath"`
+	Name           string   `json:"Name"`
+	ForTest        string   `json:"ForTest"`
+	GoFiles        []string `json:"GoFiles"`
+	CgoFiles       []string `json:"CgoFiles"`
+	TestGoFiles    []string `json:"TestGoFiles"`
+	XTestGoFiles   []string `json:"XTestGoFiles"`
+	IgnoredGoFiles []string `json:"IgnoredGoFiles"`
+	Imports        []string `json:"Imports"`
+	Export         string   `json:"Export"`
+	Module         *struct {
 		Path string `json:"Path"`
 		Dir  string `json:"Dir"`
 	} `json:"Module"`
@@ -143,8 +147,8 @@ func resolveGoAnalysisConfig(goBin, rootAbs, pattern string) string {
 
 func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 	goBin := goBinPath()
-	// Collect local packages + dependency export paths via `go list -export -json -deps`.
-	cmd := exec.Command(goBin, "list", "-export", "-json", "-deps", pattern)
+	// Collect local packages + dependency export paths (including test deps) via `go list -test`.
+	cmd := exec.Command(goBin, "list", "-export", "-json", "-deps", "-test", pattern)
 	cmd.Dir = rootAbs
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -156,6 +160,7 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 	dec := json.NewDecoder(&stdout)
 	allPkgs := map[string]*goListPkg{}
 	exportPaths := map[string]string{}
+	localSeen := map[string]bool{}
 	localPaths := []string{}
 	for {
 		var p goListPkg
@@ -165,12 +170,19 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 			return nil, fmt.Errorf("decode go list: %w", err)
 		}
 		cp := p
-		allPkgs[p.ImportPath] = &cp
-		if p.Export != "" {
+		if p.Export != "" && !strings.Contains(p.ImportPath, " ") {
 			exportPaths[p.ImportPath] = p.Export
 		}
+		// Skip synthetic test-main wrappers and duplicate test-variant entries.
+		if p.ForTest != "" || strings.Contains(p.ImportPath, " ") || strings.HasSuffix(p.ImportPath, ".test") {
+			continue
+		}
+		allPkgs[p.ImportPath] = &cp
 		if p.Dir != "" && (p.Dir == rootAbs || strings.HasPrefix(p.Dir, rootAbs+string(filepath.Separator))) {
-			localPaths = append(localPaths, p.ImportPath)
+			if !localSeen[p.ImportPath] {
+				localSeen[p.ImportPath] = true
+				localPaths = append(localPaths, p.ImportPath)
+			}
 		}
 	}
 	sort.Strings(localPaths)
@@ -178,6 +190,23 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 	for _, lp := range localPaths {
 		localSet[lp] = true
 	}
+
+	// Add synthetic entries for external test packages (XTestGoFiles) so they are also indexed.
+	for _, lp := range append([]string(nil), localPaths...) {
+		meta := allPkgs[lp]
+		if meta != nil && len(meta.XTestGoFiles) > 0 {
+			xPath := lp + "_test"
+			allPkgs[xPath] = &goListPkg{
+				Dir:        meta.Dir,
+				ImportPath: xPath,
+				Name:       meta.Name + "_test",
+				GoFiles:    meta.XTestGoFiles,
+			}
+			localSet[xPath] = true
+			localPaths = append(localPaths, xPath)
+		}
+	}
+	sort.Strings(localPaths)
 
 	fset := token.NewFileSet()
 	gcImporter := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
@@ -212,8 +241,16 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 			scopeComplete = false
 			coverageGaps = append(coverageGaps, fmt.Sprintf("cgo files in %s are not indexed: %s", importPath, strings.Join(meta.CgoFiles, ", ")))
 		}
+		if len(meta.IgnoredGoFiles) > 0 {
+			scopeComplete = false
+			coverageGaps = append(coverageGaps, fmt.Sprintf("build-tag/platform-excluded files in %s are not indexed: %s", importPath, strings.Join(meta.IgnoredGoFiles, ", ")))
+		}
+		allFileNames := make([]string, 0, len(meta.GoFiles)+len(meta.TestGoFiles))
+		allFileNames = append(allFileNames, meta.GoFiles...)
+		allFileNames = append(allFileNames, meta.TestGoFiles...)
+		sort.Strings(allFileNames)
 		var files []*ast.File
-		for _, fname := range meta.GoFiles {
+		for _, fname := range allFileNames {
 			full := filepath.Join(meta.Dir, fname)
 			src, err := os.ReadFile(full)
 			if err != nil {
@@ -298,6 +335,21 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 		}
 	}
 
+	makeSpan := func(pos, end token.Pos) (string, Span) {
+		p1 := fset.Position(pos)
+		p2 := fset.Position(end)
+		rel, err := filepath.Rel(rootAbs, p1.Filename)
+		if err != nil {
+			rel = p1.Filename
+		}
+		return filepath.ToSlash(rel), Span{
+			StartLine: uint32(p1.Line),
+			StartCol:  uint32(p1.Column),
+			EndLine:   uint32(p2.Line),
+			EndCol:    uint32(p2.Column),
+		}
+	}
+
 	canonicalID := func(obj types.Object) (string, string, string, *string, bool) {
 		if obj == nil || obj.Pkg() == nil {
 			return "", "", "", nil, false
@@ -330,6 +382,15 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 					fmt.Sprintf("%s.%s.%s", pkgName, owner, o.Name()),
 					"method", &cid, true
 			}
+			if o.Name() == "init" {
+				rel, sp := makeSpan(o.Pos(), o.Pos())
+				return fmt.Sprintf("go:%s#init@%s:%d:%d", pkgPath, rel, sp.StartLine, sp.StartCol),
+					fmt.Sprintf("%s.init@%s:%d", pkgName, rel, sp.StartLine),
+					"function", nil, true
+			}
+			if o.Parent() != o.Pkg().Scope() {
+				return "", "", "", nil, false
+			}
 			return fmt.Sprintf("go:%s#%s", pkgPath, o.Name()),
 				fmt.Sprintf("%s.%s", pkgName, o.Name()),
 				"function", nil, true
@@ -350,6 +411,11 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 			}
 			return "", "", "", nil, false
 		case *types.TypeName:
+			// Only package-level types get package-scoped symbol IDs; function-local types
+			// are excluded so they cannot collide with package-level types or across functions.
+			if o.Parent() != o.Pkg().Scope() {
+				return "", "", "", nil, false
+			}
 			kind := "type"
 			if _, ok := o.Type().Underlying().(*types.Interface); ok && !o.IsAlias() {
 				kind = "interface"
@@ -369,21 +435,6 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 		}
 	}
 
-	makeSpan := func(pos, end token.Pos) (string, Span) {
-		p1 := fset.Position(pos)
-		p2 := fset.Position(end)
-		rel, err := filepath.Rel(rootAbs, p1.Filename)
-		if err != nil {
-			rel = p1.Filename
-		}
-		return filepath.ToSlash(rel), Span{
-			StartLine: uint32(p1.Line),
-			StartCol:  uint32(p1.Column),
-			EndLine:   uint32(p2.Line),
-			EndCol:    uint32(p2.Column),
-		}
-	}
-
 	for _, lp := range localPaths {
 		info := pkgInfos[lp]
 		files := pkgASTs[lp]
@@ -391,27 +442,42 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 			continue
 		}
 
-		// Record all symbols from Defs.
-		for ident, obj := range info.Defs {
-			if obj == nil {
-				continue
-			}
-			symID, qname, kind, containerID, ok := canonicalID(obj)
-			if !ok {
-				continue
-			}
-			rel, span := makeSpan(ident.Pos(), ident.End())
-			symbolsMap[symID] = Symbol{
-				SymbolID:       symID,
-				Name:           ident.Name,
-				QualifiedName:  qname,
-				Kind:           kind,
-				Language:       "go",
-				File:           rel,
-				Span:           span,
-				ContainerID:    containerID,
-				ResolutionTier: "compiler",
-			}
+		// Record symbols deterministically by walking parsed files in sorted order
+		// (avoiding Go map iteration non-determinism on info.Defs) and flag any ID collision.
+		for _, f := range files {
+			ast.Inspect(f, func(n ast.Node) bool {
+				ident, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				obj, ok := info.Defs[ident]
+				if !ok || obj == nil {
+					return true
+				}
+				symID, qname, kind, containerID, ok := canonicalID(obj)
+				if !ok {
+					return true
+				}
+				rel, span := makeSpan(ident.Pos(), ident.End())
+				sym := Symbol{
+					SymbolID:       symID,
+					Name:           ident.Name,
+					QualifiedName:  qname,
+					Kind:           kind,
+					Language:       "go",
+					File:           rel,
+					Span:           span,
+					ContainerID:    containerID,
+					ResolutionTier: "compiler",
+				}
+				if prev, exists := symbolsMap[symID]; exists && (prev.File != sym.File || prev.Span != sym.Span) {
+					scopeComplete = false
+					coverageGaps = append(coverageGaps, fmt.Sprintf("symbol ID collision for %s between %s:%d and %s:%d", symID, prev.File, prev.Span.StartLine, sym.File, sym.Span.StartLine))
+				} else {
+					symbolsMap[symID] = sym
+				}
+				return true
+			})
 		}
 
 		// Walk each file to record occurrences with accurate enclosing symbol & use roles.

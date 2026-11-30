@@ -107,10 +107,21 @@ impl SqliteReadIndex {
             let mut conn = Connection::open(&tmp_path)?;
             build_schema(&conn, opts.embedding_dim)?;
             populate_snapshot(&mut conn, snap, opts)?;
-            // Flush & close cleanly before atomic swap.
+            // Flush & fsync temp DB before atomic swap so a crash cannot leave a torn DB.
             drop(conn);
+            fs::File::open(&tmp_path)?.sync_all()?;
             before_swap()?;
             fs::rename(&tmp_path, db_path)?;
+            if let Some(parent) = db_path.parent() {
+                let dir = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                if let Ok(dir_file) = fs::File::open(dir) {
+                    let _ = dir_file.sync_all();
+                }
+            }
             Ok(())
         })();
 

@@ -1,56 +1,82 @@
 use crate::EngineError;
 use cpg_schema::{
-    confine_path, extract_span_text, Call, CpgSnapshot, Def, DiffTarget, LookupRequest,
-    LookupResponse, Occurrence, QueryStatus, ResolutionBasis, ResolutionTier, RevisionDiffRequest,
-    RevisionDiffResponse, Span, SpanExcerpt, Symbol, SymbolKind, SymbolSelector, UseRole,
+    confine_path, extract_span_text, AnalysisProvenance, Call, CpgSnapshot, Def, DiffTarget,
+    LookupRequest, LookupResponse, Occurrence, QueryStatus, ResolutionBasis, ResolutionTier,
+    RevisionDiffRequest, RevisionDiffResponse, Span, SpanExcerpt, Symbol, SymbolKind,
+    SymbolSelector, UseRole,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+fn status_only(
+    snap: &CpgSnapshot,
+    status: QueryStatus,
+    symbol: Option<Symbol>,
+    candidates: Vec<Symbol>,
+    coverage_notes: Vec<String>,
+) -> LookupResponse {
+    LookupResponse {
+        status,
+        revision: snap.revision.clone(),
+        analysis_config: snap.analysis_config.clone(),
+        snapshot_token: snap.snapshot_token(),
+        symbol,
+        candidates,
+        total_count: 0,
+        occurrences: vec![],
+        coverage_notes,
+    }
+}
+
+/// Consistent completeness rule shared by lookup and diff: at least one provenance entry
+/// must exist for `language`, and all provenance entries for `language` must have `scope_complete`.
+fn language_provenance_complete(provenance: &[AnalysisProvenance], language: &str) -> bool {
+    let mut found = false;
+    for p in provenance {
+        if p.language == language {
+            found = true;
+            if !p.scope_complete {
+                return false;
+            }
+        }
+    }
+    found
+}
+
 pub fn lookup_snapshot(snap: &CpgSnapshot, req: &LookupRequest) -> LookupResponse {
     let token = snap.snapshot_token();
 
     if let Some(expected_tok) = &req.expected_snapshot_token {
         if expected_tok != &token {
-            return LookupResponse {
-                status: QueryStatus::Stale,
-                revision: snap.revision.clone(),
-                analysis_config: snap.analysis_config.clone(),
-                snapshot_token: token,
-                symbol: None,
-                candidates: vec![],
-                total_count: 0,
-                occurrences: vec![],
-                coverage_notes: vec![format!(
-                    "snapshot token mismatch: expected {expected_tok}, snapshot is {}",
-                    snap.snapshot_token()
+            return status_only(
+                snap,
+                QueryStatus::Stale,
+                None,
+                vec![],
+                vec![format!(
+                    "snapshot token mismatch: expected {expected_tok}, snapshot is {token}"
                 )],
-            };
+            );
         }
     }
 
     if let Some(req_cfg) = &req.analysis_config {
         if req_cfg != &snap.analysis_config {
-            return LookupResponse {
-                status: QueryStatus::Stale,
-                revision: snap.revision.clone(),
-                analysis_config: snap.analysis_config.clone(),
-                snapshot_token: token,
-                symbol: None,
-                candidates: vec![],
-                total_count: 0,
-                occurrences: vec![],
-                coverage_notes: vec![format!(
+            return status_only(
+                snap,
+                QueryStatus::Stale,
+                None,
+                vec![],
+                vec![format!(
                     "analysis_config mismatch: requested {req_cfg}, snapshot has {}",
                     snap.analysis_config
                 )],
-            };
+            );
         }
     }
 
-    // Resolve target symbol.
     let resolved: Vec<Symbol> = match &req.target {
         SymbolSelector::ById(id) => snap
             .symbols
@@ -89,84 +115,73 @@ pub fn lookup_snapshot(snap: &CpgSnapshot, req: &LookupRequest) -> LookupRespons
     };
 
     if resolved.len() > 1 {
-        return LookupResponse {
-            status: QueryStatus::Ambiguous,
-            revision: snap.revision.clone(),
-            analysis_config: snap.analysis_config.clone(),
-            snapshot_token: token,
-            symbol: None,
-            candidates: resolved,
-            total_count: 0,
-            occurrences: vec![],
-            coverage_notes: vec!["multiple symbols matched; select a symbol_id".into()],
-        };
+        return status_only(
+            snap,
+            QueryStatus::Ambiguous,
+            None,
+            resolved,
+            vec!["multiple symbols matched; select a symbol_id".into()],
+        );
     }
 
     let Some(symbol) = resolved.into_iter().next() else {
         let all_complete = !snap.provenance.is_empty()
             && snap.provenance.iter().all(|p| p.scope_complete);
-        let status = if all_complete {
-            QueryStatus::Complete
-        } else {
-            QueryStatus::Partial
-        };
-        return LookupResponse {
-            status,
-            revision: snap.revision.clone(),
-            analysis_config: snap.analysis_config.clone(),
-            snapshot_token: token,
-            symbol: None,
-            candidates: vec![],
-            total_count: 0,
-            occurrences: vec![],
-            coverage_notes: if all_complete {
-                vec!["symbol not found in complete snapshot".into()]
+        return status_only(
+            snap,
+            if all_complete {
+                QueryStatus::Complete
             } else {
-                vec!["snapshot scope is incomplete; absence is not proven".into()]
+                QueryStatus::Partial
             },
-        };
+            None,
+            vec![],
+            vec![if all_complete {
+                "symbol not found in complete snapshot".into()
+            } else {
+                "snapshot scope is incomplete; absence is not proven".into()
+            }],
+        );
     };
 
-    // Check adapter provenance & supported roles.
-    let prov = snap
+    let lang_provs: Vec<&AnalysisProvenance> = snap
         .provenance
         .iter()
-        .find(|p| p.language == symbol.language);
+        .filter(|p| p.language == symbol.language)
+        .collect();
+    let scope_complete = language_provenance_complete(&snap.provenance, &symbol.language);
     let mut coverage_notes = Vec::new();
     let mut unsupported_role = false;
-    let mut scope_complete = false;
-    if let Some(p) = prov {
-        scope_complete = p.scope_complete;
-        coverage_notes.extend(p.coverage_gaps.clone());
-        for role in &req.roles {
-            if !p.supported_roles.contains(role) {
-                unsupported_role = true;
-                coverage_notes.push(format!(
-                    "adapter {} does not support role {}",
-                    p.adapter_name,
-                    role.as_str()
-                ));
-            }
-        }
-    } else {
+
+    if lang_provs.is_empty() {
         coverage_notes.push(format!(
             "no provenance recorded for language {}",
             symbol.language
         ));
+    } else {
+        for p in &lang_provs {
+            coverage_notes.extend(p.coverage_gaps.clone());
+            for role in &req.roles {
+                if !p.supported_roles.contains(role) {
+                    unsupported_role = true;
+                    coverage_notes.push(format!(
+                        "adapter {} does not support role {}",
+                        p.adapter_name,
+                        role.as_str()
+                    ));
+                }
+            }
+        }
     }
 
     if unsupported_role {
-        return LookupResponse {
-            status: QueryStatus::Unsupported,
-            revision: snap.revision.clone(),
-            analysis_config: snap.analysis_config.clone(),
-            snapshot_token: token,
-            symbol: Some(symbol),
-            candidates: vec![],
-            total_count: 0,
-            occurrences: vec![],
+        return status_only(
+            snap,
+            QueryStatus::Unsupported,
+            Some(symbol),
+            vec![],
             coverage_notes,
-        };
+        );
     }
 
     let mut matched: Vec<Occurrence> = snap
@@ -196,12 +211,13 @@ pub fn lookup_snapshot(snap: &CpgSnapshot, req: &LookupRequest) -> LookupRespons
     let truncated = req.offset + paged.len() < total_count;
     let adequate_resolution = symbol.resolution_tier == ResolutionTier::Compiler;
 
-    // Zero-use invariant: only a fresh, fully covered, compiler-resolved query can report Complete with 0 uses.
     let status = if truncated {
         QueryStatus::Truncated
     } else if !scope_complete || !adequate_resolution {
         if !adequate_resolution {
-            coverage_notes.push("symbol resolution_tier is not compiler; results may be partial".into());
+            coverage_notes.push(
+                "symbol resolution_tier is not compiler; results may be partial".into(),
+            );
         }
         QueryStatus::Partial
     } else {
@@ -219,6 +235,40 @@ pub fn lookup_snapshot(snap: &CpgSnapshot, req: &LookupRequest) -> LookupRespons
         occurrences: paged,
         coverage_notes,
     }
+}
+
+/// Position-independent occurrence key `(enclosing_symbol_id, role, ordinal)` so pure
+/// line shifts within the same enclosing declaration do not appear as add+remove noise.
+fn index_occurrences_by_semantic_key(
+    snap: &CpgSnapshot,
+    target_id: &str,
+) -> BTreeMap<(String, UseRole, usize), Occurrence> {
+    let mut occs: Vec<Occurrence> = snap
+        .occurrences
+        .iter()
+        .filter(|o| o.target_symbol_id.as_deref() == Some(target_id))
+        .cloned()
+        .collect();
+    occs.sort_by(|a, b| {
+        (&a.file, a.span.start_line, a.span.start_col, &a.occurrence_id).cmp(&(
+            &b.file,
+            b.span.start_line,
+            b.span.start_col,
+            &b.occurrence_id,
+        ))
+    });
+
+    let mut counts: BTreeMap<(String, UseRole), usize> = BTreeMap::new();
+    let mut map = BTreeMap::new();
+    for o in occs {
+        let ord = counts
+            .entry((o.enclosing_symbol_id.clone(), o.role))
+            .or_insert(0);
+        let key = (o.enclosing_symbol_id.clone(), o.role, *ord);
+        *ord += 1;
+        map.insert(key, o);
+    }
+    map
 }
 
 pub fn diff_snapshots(
@@ -299,21 +349,9 @@ pub fn diff_snapshots(
 
     let base_sym = base_sym.unwrap();
     let head_sym = head_sym.unwrap();
-    let bid = base_sym.symbol_id.as_str();
-    let hid = head_sym.symbol_id.as_str();
 
-    let base_occs: BTreeMap<String, Occurrence> = base
-        .occurrences
-        .iter()
-        .filter(|o| o.target_symbol_id.as_deref() == Some(bid))
-        .map(|o| (o.occurrence_id.clone(), o.clone()))
-        .collect();
-    let head_occs: BTreeMap<String, Occurrence> = head
-        .occurrences
-        .iter()
-        .filter(|o| o.target_symbol_id.as_deref() == Some(hid))
-        .map(|o| (o.occurrence_id.clone(), o.clone()))
-        .collect();
+    let base_occs = index_occurrences_by_semantic_key(base, &base_sym.symbol_id);
+    let head_occs = index_occurrences_by_semantic_key(head, &head_sym.symbol_id);
 
     let mut added_occurrences: Vec<Occurrence> = head_occs
         .iter()
@@ -357,20 +395,8 @@ pub fn diff_snapshots(
         .map(|o| o.consumer_scope.clone())
         .collect();
 
-    let base_prov_complete = !base.provenance.is_empty()
-        && base
-            .provenance
-            .iter()
-            .filter(|p| p.language == base_sym.language)
-            .all(|p| p.scope_complete)
-        && base.provenance.iter().any(|p| p.language == base_sym.language);
-    let head_prov_complete = !head.provenance.is_empty()
-        && head
-            .provenance
-            .iter()
-            .filter(|p| p.language == head_sym.language)
-            .all(|p| p.scope_complete)
-        && head.provenance.iter().any(|p| p.language == head_sym.language);
+    let base_prov_complete = language_provenance_complete(&base.provenance, &base_sym.language);
+    let head_prov_complete = language_provenance_complete(&head.provenance, &head_sym.language);
     let compiler_resolved = base_sym.resolution_tier == ResolutionTier::Compiler
         && head_sym.resolution_tier == ResolutionTier::Compiler;
     let mut notes = Vec::new();
@@ -437,6 +463,36 @@ pub fn fetch_verified_span(
         text,
         file_sha256: actual_sha,
     })
+}
+
+/// Computes the transitive set of files invalidated by `changed_files` from `base_snap`:
+/// starts with `changed_files` and repeatedly adds any file that references a symbol
+/// declared in an already-invalidated file.
+pub fn compute_invalidated_files(
+    base_snap: &CpgSnapshot,
+    changed_files: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut invalidated = changed_files.clone();
+    loop {
+        let invalidated_syms: BTreeSet<&str> = base_snap
+            .symbols
+            .iter()
+            .filter(|s| invalidated.contains(&s.file))
+            .map(|s| s.symbol_id.as_str())
+            .collect();
+        let before = invalidated.len();
+        for occ in &base_snap.occurrences {
+            if let Some(tid) = occ.target_symbol_id.as_deref() {
+                if invalidated_syms.contains(tid) {
+                    invalidated.insert(occ.file.clone());
+                }
+            }
+        }
+        if invalidated.len() == before {
+            break;
+        }
+    }
+    invalidated
 }
 
 /// Builds an incremental overlay from a clean head snapshot by emitting file-level
