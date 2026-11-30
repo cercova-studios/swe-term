@@ -29,6 +29,7 @@
               pkgs.gh
               pkgs.rustc
               pkgs.cargo
+              pkgs.nodejs
             ];
           };
         }

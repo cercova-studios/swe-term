@@ -11,9 +11,10 @@ default:
 need bin:
     command -v {{bin}} >/dev/null || { printf 'missing: %s\n' '{{bin}}' >&2; exit 1; }
 
-doctor: (need "just") (need "go") (need "cargo") (need "jj") (need "gh")
+doctor: (need "just") (need "go") (need "cargo") (need "npm") (need "jj") (need "gh")
     go version
     cargo --version
+    npm --version
     jj --version
     gh --version
     if gh stack --help >/dev/null 2>&1; then printf 'gh stack: ok\n'; else printf 'warning: gh stack extension missing; run just setup\n' >&2; fi
@@ -32,7 +33,9 @@ test:
     go test ./...
 
 # Rust CPG engine: a sibling Cargo workspace that `go test` does not reach.
+# Its acceptance suite runs the TypeScript adapter, so install that adapter's pinned deps first.
 engine-test:
+    npm ci --prefix engine/adapters/ts --no-audit --no-fund
     cargo test --locked --manifest-path engine/Cargo.toml
 
 vet:

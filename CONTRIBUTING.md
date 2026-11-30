@@ -17,14 +17,15 @@ just setup
 just doctor
 ```
 
-The flake provides `go`, `just`, `jj`, `gh`, `rustc`, and `cargo`. It does not install the `gh stack` extension.
+The flake provides `go`, `just`, `jj`, `gh`, `rustc`, `cargo`, and `nodejs`. It does not install the `gh stack` extension.
 
 **Manual:**
 
 1. Go at the version in `go.mod`
 2. A stable Rust toolchain with `cargo`, for the `engine/` tests in `just ci`
-3. `just`, `jj`, and `gh` on `PATH`
-4. Then:
+3. Node.js with `npm`, for the TypeScript adapter those tests run
+4. `just`, `jj`, and `gh` on `PATH`
+5. Then:
 
 ```sh
 just setup
