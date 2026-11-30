@@ -755,6 +755,18 @@ fn acceptance_4_sqlite_vec_hybrid_search_witness_paths_atomic_publish_and_stale_
         .unwrap();
     assert_eq!(mem_limited.status, QueryStatus::Truncated);
 
+    // An unknown endpoint is an explicit error, never a Complete "no path".
+    let unknown = idx.explain_path(
+        "go:example.com/fixture/billing#Summarize",
+        "go:example.com/fixture/core#DoesNotExist",
+        4,
+        Some(&tok1),
+    );
+    assert!(
+        matches!(&unknown, Err(ReadIndexError::UnknownSymbol(id)) if id.ends_with("#DoesNotExist")),
+        "unknown endpoint returned {unknown:?}"
+    );
+
     // Revision-aware span fetch succeeds on matching rev1 bytes and rejects mismatched bytes.
     let excerpt = idx
         .fetch_span(
@@ -805,6 +817,32 @@ fn acceptance_4_sqlite_vec_hybrid_search_witness_paths_atomic_publish_and_stale_
     let cross_call = idx2
         .hybrid_search("Account", None, 5, Some(&tok1));
     assert!(matches!(cross_call, Err(ReadIndexError::StaleSnapshot { .. })));
+
+    // A corrupt enum column fails loudly instead of decoding as a plausible default role.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute("UPDATE occurrences SET role = 'bogus'", [])
+        .unwrap();
+    let corrupt = SqliteReadIndex::open_readonly(&db_path)
+        .unwrap()
+        .lookup(&LookupRequest {
+            revision: "rev2".into(),
+            analysis_config: None,
+            target: SymbolSelector::ById("go:example.com/fixture/core#Account.ID".into()),
+            roles: vec![],
+            limit: None,
+            offset: 0,
+            expected_snapshot_token: None,
+        });
+    assert!(
+        matches!(
+            &corrupt,
+            Err(ReadIndexError::Sqlite(
+                rusqlite::Error::FromSqlConversionFailure(..)
+            ))
+        ),
+        "corrupt role decoded as {corrupt:?}"
+    );
 }
 
 #[test]

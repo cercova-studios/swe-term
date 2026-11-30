@@ -49,6 +49,8 @@ pub enum ReadIndexError {
     },
     #[error("file not covered in snapshot: {0}")]
     FileNotCovered(String),
+    #[error("unknown symbol in snapshot: {0}")]
+    UnknownSymbol(String),
     #[error("injected publication failure: {0}")]
     InjectedFailure(String),
 }
@@ -514,21 +516,9 @@ impl SqliteReadIndex {
             )
             .optional()?;
 
-        let (Some(src_id), Some(dst_id)) = (src_id, dst_id) else {
-            return Ok(PathExplanation {
-                status: if scope_complete {
-                    QueryStatus::Complete
-                } else {
-                    QueryStatus::Partial
-                },
-                snapshot_token: token,
-                from_symbol_id: from_symbol_id.to_string(),
-                to_symbol_id: to_symbol_id.to_string(),
-                steps: vec![],
-                hops_visited: 0,
-                max_hops,
-            });
-        };
+        // An unknown endpoint is a caller error, not evidence that no path exists.
+        let src_id = src_id.ok_or_else(|| ReadIndexError::UnknownSymbol(from_symbol_id.into()))?;
+        let dst_id = dst_id.ok_or_else(|| ReadIndexError::UnknownSymbol(to_symbol_id.into()))?;
 
         let raw_json: String = match self.conn.query_row(
             "SELECT graph_witness('graph_edges', 'src', 'dst', 'edge_id', ?1, ?2, ?3, ?4)",
@@ -589,13 +579,11 @@ impl SqliteReadIndex {
         let mut steps = Vec::with_capacity(edge_ids.len());
         for eid in &edge_ids {
             let w = stmt.query_row([eid], |r| {
-                let role_str: String = r.get(3)?;
-                let basis_str: String = r.get(9)?;
                 Ok(GraphEdgeWitness {
                     edge_id: r.get(0)?,
                     from_symbol_id: r.get(1)?,
                     to_symbol_id: r.get(2)?,
-                    role: UseRole::parse(&role_str).unwrap_or(UseRole::Read),
+                    role: decode(r, 3, UseRole::parse)?,
                     file: r.get(4)?,
                     span: Span {
                         start_line: r.get(5)?,
@@ -603,8 +591,7 @@ impl SqliteReadIndex {
                         end_line: r.get(7)?,
                         end_col: r.get(8)?,
                     },
-                    resolution_basis: ResolutionBasis::parse(&basis_str)
-                        .unwrap_or(ResolutionBasis::CompilerStatic),
+                    resolution_basis: decode(r, 9, ResolutionBasis::parse)?,
                 })
             })?;
             steps.push(w);
@@ -1001,13 +988,12 @@ fn populate_snapshot(
 }
 
 fn row_to_symbol(r: &rusqlite::Row<'_>) -> rusqlite::Result<Symbol> {
-    let kind_str: String = r.get(3)?;
     let tier_str: String = r.get(11)?;
     Ok(Symbol {
         symbol_id: r.get(0)?,
         name: r.get(1)?,
         qualified_name: r.get(2)?,
-        kind: SymbolKind::parse(&kind_str).unwrap_or(SymbolKind::Function),
+        kind: decode(r, 3, SymbolKind::parse)?,
         language: r.get(4)?,
         file: r.get(5)?,
         span: Span {
@@ -1026,8 +1012,6 @@ fn row_to_symbol(r: &rusqlite::Row<'_>) -> rusqlite::Result<Symbol> {
 }
 
 fn row_to_occurrence(r: &rusqlite::Row<'_>) -> rusqlite::Result<Occurrence> {
-    let role_str: String = r.get(9)?;
-    let basis_str: String = r.get(10)?;
     Ok(Occurrence {
         occurrence_id: r.get(0)?,
         target_symbol_id: r.get(1)?,
@@ -1040,9 +1024,8 @@ fn row_to_occurrence(r: &rusqlite::Row<'_>) -> rusqlite::Result<Occurrence> {
         },
         enclosing_symbol_id: r.get(7)?,
         consumer_scope: r.get(8)?,
-        role: UseRole::parse(&role_str).unwrap_or(UseRole::Read),
-        resolution_basis: ResolutionBasis::parse(&basis_str)
-            .unwrap_or(ResolutionBasis::CompilerStatic),
+        role: decode(r, 9, UseRole::parse)?,
+        resolution_basis: decode(r, 10, ResolutionBasis::parse)?,
         uncertainty_note: r.get(11)?,
     })
 }
@@ -1055,14 +1038,32 @@ fn floats_to_le_bytes(v: &[f32]) -> Vec<u8> {
     out
 }
 
+/// Decodes a stored enum column. An unknown value is corruption and fails the read, rather
+/// than being reported as a plausible default such as `Read` or `CompilerStatic`.
+fn decode<T>(
+    r: &rusqlite::Row<'_>,
+    idx: usize,
+    parse: fn(&str) -> Option<T>,
+) -> rusqlite::Result<T> {
+    let raw: String = r.get(idx)?;
+    parse(&raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            idx,
+            rusqlite::types::Type::Text,
+            format!("unknown enum value {raw:?}").into(),
+        )
+    })
+}
+
+/// True only for the fork's `graph_witness` budget errors. An interrupt is a cancellation,
+/// not an exhausted budget, so it propagates as an error instead of becoming `Truncated`.
 fn is_witness_limit_error(e: &rusqlite::Error) -> bool {
-    match e.sqlite_error_code() {
-        Some(rusqlite::ErrorCode::OperationInterrupted) => true,
-        Some(rusqlite::ErrorCode::DiskFull) | Some(rusqlite::ErrorCode::TooBig) => {
-            e.to_string().contains("graph_witness:")
-        }
-        _ => false,
-    }
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(_, Some(msg))
+            if msg == "graph_witness: work limit exceeded"
+                || msg == "graph_witness: memory limit exceeded"
+    )
 }
 
 fn sanitize_fts_query(q: &str) -> String {
