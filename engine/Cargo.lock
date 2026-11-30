@@ -387,6 +387,7 @@ dependencies = [
  "sqlite-vec",
  "tempfile",
  "thiserror",
+ "vecsearch-query",
 ]
 
 [[package]]
@@ -1037,9 +1038,8 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "sqlite-vec"
-version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0ba424237a9a5db2f6071f193319e2b6a32f7f3961debb2fbbfe67067abce3f"
+version = "0.1.10-alpha.4"
+source = "git+https://github.com/cercova-studios/sqlite-vec.git?rev=93726781c4974b6afbe31be977170a613215589a#93726781c4974b6afbe31be977170a613215589a"
 dependencies = [
  "cc",
 ]
@@ -1160,6 +1160,26 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "vecsearch-dsl"
+version = "0.1.0"
+source = "git+https://github.com/cercova-studios/sqlite-vec.git?rev=93726781c4974b6afbe31be977170a613215589a#93726781c4974b6afbe31be977170a613215589a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "vecsearch-query"
+version = "0.1.0"
+source = "git+https://github.com/cercova-studios/sqlite-vec.git?rev=93726781c4974b6afbe31be977170a613215589a#93726781c4974b6afbe31be977170a613215589a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vecsearch-dsl",
+]
 
 [[package]]
 name = "version_check"
