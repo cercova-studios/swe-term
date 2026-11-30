@@ -719,7 +719,7 @@ fn acceptance_4_sqlite_vec_hybrid_search_witness_paths_atomic_publish_and_stale_
     );
     assert!(path_2hop.steps[0].edge_id > 0);
 
-    // Exhausted traversal budget returns Truncated explicitly.
+    // Exhausted traversal budget returns Truncated explicitly (both hop limit and native graph_witness work/memory limits).
     let truncated_path = idx
         .explain_path(
             "go:example.com/fixture/billing#Summarize",
@@ -730,6 +730,30 @@ fn acceptance_4_sqlite_vec_hybrid_search_witness_paths_atomic_publish_and_stale_
         .unwrap();
     assert_eq!(truncated_path.status, QueryStatus::Truncated);
     assert!(truncated_path.steps.is_empty());
+
+    let work_limited = idx
+        .explain_path_bounded(
+            "go:example.com/fixture/billing#Summarize",
+            "go:example.com/fixture/core#Account.Format",
+            4,
+            1,
+            16 * 1024 * 1024,
+            Some(&tok1),
+        )
+        .unwrap();
+    assert_eq!(work_limited.status, QueryStatus::Truncated);
+
+    let mem_limited = idx
+        .explain_path_bounded(
+            "go:example.com/fixture/billing#Summarize",
+            "go:example.com/fixture/core#Account.Format",
+            4,
+            100_000,
+            128,
+            Some(&tok1),
+        )
+        .unwrap();
+    assert_eq!(mem_limited.status, QueryStatus::Truncated);
 
     // Revision-aware span fetch succeeds on matching rev1 bytes and rejects mismatched bytes.
     let excerpt = idx

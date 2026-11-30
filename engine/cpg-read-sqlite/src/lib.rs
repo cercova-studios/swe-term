@@ -7,12 +7,16 @@ use cpg_schema::{
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
 use sqlite_vec::sqlite3_vec_init;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Once;
 use thiserror::Error;
+use vecsearch_query::fuse_rrf_i64;
+
+pub const DEFAULT_WITNESS_WORK_LIMIT: i64 = 100_000;
+pub const DEFAULT_WITNESS_MEMORY_BYTES: i64 = 16 * 1024 * 1024;
 
 static VEC_INIT: Once = Once::new();
 static PUBLISH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -337,7 +341,7 @@ impl SqliteReadIndex {
     }
 
     /// Hybrid candidate discovery: FTS5 lexical search + optional `sqlite-vec` `vec0` KNN search
-    /// fused via Reciprocal Rank Fusion (RRF). Works cleanly with embeddings disabled (`query_vec = None`).
+    /// fused via the fork's `vecsearch_query::fuse_rrf_i64`. Works cleanly with embeddings disabled (`query_vec = None`).
     pub fn hybrid_search(
         &self,
         query: &str,
@@ -355,22 +359,31 @@ impl SqliteReadIndex {
             }
         }
 
-        let mut scores: BTreeMap<String, (f64, Vec<&'static str>)> = BTreeMap::new();
-        let k_rrf = 60.0_f64;
+        let mut branches: Vec<Vec<(i64, f64)>> = Vec::new();
+        let mut sources: HashMap<i64, Vec<&'static str>> = HashMap::new();
+        let cap = (limit * 4).max(20) as i64;
 
         // 1. FTS5 lexical search.
         let sanitized = sanitize_fts_query(query);
         if !sanitized.is_empty() {
             let mut stmt = self.conn.prepare(
-                "SELECT symbol_id FROM symbols_fts WHERE symbols_fts MATCH ?1 ORDER BY bm25(symbols_fts) LIMIT ?2",
+                "SELECT s.id, -bm25(symbols_fts)
+                 FROM symbols_fts
+                 JOIN symbols s ON s.symbol_id = symbols_fts.symbol_id
+                 WHERE symbols_fts MATCH ?1
+                 ORDER BY bm25(symbols_fts), s.id
+                 LIMIT ?2",
             )?;
-            let fts_ids: Vec<String> = stmt
-                .query_map(params![sanitized, (limit * 4).max(20) as i64], |r| r.get(0))?
+            let fts_rows: Vec<(i64, f64)> = stmt
+                .query_map(params![sanitized, cap], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?.max(0.0001)))
+                })?
                 .collect::<Result<_, _>>()?;
-            for (rank, sid) in fts_ids.into_iter().enumerate() {
-                let entry = scores.entry(sid).or_insert((0.0, Vec::new()));
-                entry.0 += 1.0 / (k_rrf + (rank as f64) + 1.0);
-                entry.1.push("fts5");
+            for &(id, _) in &fts_rows {
+                sources.entry(id).or_default().push("fts5");
+            }
+            if !fts_rows.is_empty() {
+                branches.push(fts_rows);
             }
         }
 
@@ -384,33 +397,37 @@ impl SqliteReadIndex {
             if has_vec {
                 let blob = floats_to_le_bytes(qvec);
                 let mut stmt = self.conn.prepare(
-                    "SELECT symbol_id FROM symbols_vec WHERE embedding MATCH ?1 AND k = ?2 ORDER BY distance",
+                    "SELECT s.id, v.distance
+                     FROM symbols_vec v
+                     JOIN symbols s ON s.symbol_id = v.symbol_id
+                     WHERE v.embedding MATCH ?1 AND k = ?2
+                     ORDER BY v.distance, s.id",
                 )?;
-                let vec_ids: Vec<String> = stmt
-                    .query_map(params![blob, (limit * 4).max(20) as i64], |r| r.get(0))?
+                let vec_rows: Vec<(i64, f64)> = stmt
+                    .query_map(params![blob, cap], |r| {
+                        let dist: f64 = r.get(1)?;
+                        Ok((r.get::<_, i64>(0)?, 1.0 / (1.0 + dist.max(0.0))))
+                    })?
                     .collect::<Result<_, _>>()?;
-                for (rank, sid) in vec_ids.into_iter().enumerate() {
-                    let entry = scores.entry(sid).or_insert((0.0, Vec::new()));
-                    entry.0 += 1.0 / (k_rrf + (rank as f64) + 1.0);
-                    entry.1.push("sqlite-vec");
+                for &(id, _) in &vec_rows {
+                    sources.entry(id).or_default().push("sqlite-vec");
+                }
+                if !vec_rows.is_empty() {
+                    branches.push(vec_rows);
                 }
             }
         }
 
-        let mut ranked: Vec<(String, f64, String)> = scores
-            .into_iter()
-            .map(|(sid, (score, srcs))| (sid, score, srcs.join("+")))
-            .collect();
-        ranked.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        ranked.truncate(limit);
+        let mut fused = fuse_rrf_i64(&branches, 60.0, None);
+        fused.truncate(limit);
 
-        let mut out = Vec::with_capacity(ranked.len());
-        for (sid, score, match_source) in ranked {
-            if let Some(sym) = self.get_symbol_by_id(&sid)? {
+        let mut out = Vec::with_capacity(fused.len());
+        for (rowid, score) in fused {
+            if let Some(sym) = self.get_symbol_by_rowid(rowid)? {
+                let match_source = sources
+                    .get(&rowid)
+                    .map(|v| v.join("+"))
+                    .unwrap_or_default();
                 out.push(SearchCandidate {
                     symbol: sym,
                     score,
@@ -421,14 +438,33 @@ impl SqliteReadIndex {
         Ok((token, out))
     }
 
-    /// Bounded witness-path traversal over recorded `occurrences` edges
-    /// (`enclosing_symbol_id -> target_symbol_id`), preserving exact `edge_id` and span evidence.
-    /// Reports `QueryStatus::Truncated` if `max_hops` is exhausted with unexpanded frontier nodes.
+    /// Bounded witness-path traversal via the sqlite-vec fork's native `graph_witness`
+    /// SQL function, enforcing hop, work, and memory limits and preserving exact `edge_id` evidence.
     pub fn explain_path(
         &self,
         from_symbol_id: &str,
         to_symbol_id: &str,
         max_hops: usize,
+        expected_snapshot_token: Option<&str>,
+    ) -> Result<PathExplanation, ReadIndexError> {
+        self.explain_path_bounded(
+            from_symbol_id,
+            to_symbol_id,
+            max_hops,
+            DEFAULT_WITNESS_WORK_LIMIT,
+            DEFAULT_WITNESS_MEMORY_BYTES,
+            expected_snapshot_token,
+        )
+    }
+
+    /// Bounded witness-path traversal with explicit native `graph_witness` work and memory budgets.
+    pub fn explain_path_bounded(
+        &self,
+        from_symbol_id: &str,
+        to_symbol_id: &str,
+        max_hops: usize,
+        work_limit: i64,
+        memory_limit_bytes: i64,
         expected_snapshot_token: Option<&str>,
     ) -> Result<PathExplanation, ReadIndexError> {
         let token = self.snapshot_token()?;
@@ -458,103 +494,129 @@ impl SqliteReadIndex {
             });
         }
 
+        let provs = self.load_provenance()?;
+        let scope_complete = !provs.is_empty() && provs.iter().all(|p| p.scope_complete);
+
+        let src_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM symbols WHERE symbol_id = ?1",
+                [from_symbol_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let dst_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM symbols WHERE symbol_id = ?1",
+                [to_symbol_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+
+        let (Some(src_id), Some(dst_id)) = (src_id, dst_id) else {
+            return Ok(PathExplanation {
+                status: if scope_complete {
+                    QueryStatus::Complete
+                } else {
+                    QueryStatus::Partial
+                },
+                snapshot_token: token,
+                from_symbol_id: from_symbol_id.to_string(),
+                to_symbol_id: to_symbol_id.to_string(),
+                steps: vec![],
+                hops_visited: 0,
+                max_hops,
+            });
+        };
+
+        let raw_json: String = match self.conn.query_row(
+            "SELECT graph_witness('graph_edges', 'src', 'dst', 'edge_id', ?1, ?2, ?3, ?4)",
+            params![src_id, dst_id, work_limit, memory_limit_bytes],
+            |r| r.get(0),
+        ) {
+            Ok(text) => text,
+            Err(e) if is_witness_limit_error(&e) => {
+                return Ok(PathExplanation {
+                    status: QueryStatus::Truncated,
+                    snapshot_token: token,
+                    from_symbol_id: from_symbol_id.to_string(),
+                    to_symbol_id: to_symbol_id.to_string(),
+                    steps: vec![],
+                    hops_visited: 0,
+                    max_hops,
+                });
+            }
+            Err(e) => return Err(e.into()),
+        };
+
+        let pairs: Vec<(i64, Option<i64>)> = serde_json::from_str(&raw_json)?;
+        if pairs.len() <= 1 {
+            return Ok(PathExplanation {
+                status: if scope_complete {
+                    QueryStatus::Complete
+                } else {
+                    QueryStatus::Partial
+                },
+                snapshot_token: token,
+                from_symbol_id: from_symbol_id.to_string(),
+                to_symbol_id: to_symbol_id.to_string(),
+                steps: vec![],
+                hops_visited: 0,
+                max_hops,
+            });
+        }
+
+        let edge_ids: Vec<i64> = pairs[1..].iter().filter_map(|&(_, eid)| eid).collect();
+        if edge_ids.len() > max_hops {
+            return Ok(PathExplanation {
+                status: QueryStatus::Truncated,
+                snapshot_token: token,
+                from_symbol_id: from_symbol_id.to_string(),
+                to_symbol_id: to_symbol_id.to_string(),
+                steps: vec![],
+                hops_visited: edge_ids.len(),
+                max_hops,
+            });
+        }
+
         let mut stmt = self.conn.prepare(
             "SELECT edge_id, enclosing_symbol_id, target_symbol_id, role, file,
                     start_line, start_col, end_line, end_col, resolution_basis
              FROM occurrences
-             WHERE enclosing_symbol_id = ?1 AND target_symbol_id IS NOT NULL
-             ORDER BY edge_id",
+             WHERE edge_id = ?1",
         )?;
-
-        let mut visited: HashSet<String> = HashSet::new();
-        visited.insert(from_symbol_id.to_string());
-        let mut parent_edge: HashMap<String, GraphEdgeWitness> = HashMap::new();
-        let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-        queue.push_back((from_symbol_id.to_string(), 0));
-
-        let mut hops_visited = 0usize;
-        let mut hit_budget = false;
-
-        while let Some((curr, depth)) = queue.pop_front() {
-            if depth >= max_hops {
-                // Check if this frontier node actually has outgoing edges that were cut off by max_hops.
-                let has_more: bool = self.conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM occurrences WHERE enclosing_symbol_id = ?1 AND target_symbol_id IS NOT NULL)",
-                    [&curr],
-                    |r| r.get(0),
-                )?;
-                if has_more {
-                    hit_budget = true;
-                }
-                continue;
-            }
-
-            let edges: Vec<GraphEdgeWitness> = stmt
-                .query_map([&curr], |r| {
-                    let role_str: String = r.get(3)?;
-                    let basis_str: String = r.get(9)?;
-                    Ok(GraphEdgeWitness {
-                        edge_id: r.get(0)?,
-                        from_symbol_id: r.get(1)?,
-                        to_symbol_id: r.get(2)?,
-                        role: UseRole::parse(&role_str).unwrap_or(UseRole::Read),
-                        file: r.get(4)?,
-                        span: Span {
-                            start_line: r.get(5)?,
-                            start_col: r.get(6)?,
-                            end_line: r.get(7)?,
-                            end_col: r.get(8)?,
-                        },
-                        resolution_basis: ResolutionBasis::parse(&basis_str)
-                            .unwrap_or(ResolutionBasis::CompilerStatic),
-                    })
-                })?
-                .collect::<Result<_, _>>()?;
-
-            hops_visited += 1;
-            for edge in edges {
-                let next = edge.to_symbol_id.clone();
-                if visited.insert(next.clone()) {
-                    parent_edge.insert(next.clone(), edge);
-                    if next == to_symbol_id {
-                        let mut steps = Vec::new();
-                        let mut cursor = to_symbol_id.to_string();
-                        while let Some(w) = parent_edge.remove(&cursor) {
-                            cursor = w.from_symbol_id.clone();
-                            steps.push(w);
-                        }
-                        steps.reverse();
-                        return Ok(PathExplanation {
-                            status: QueryStatus::Complete,
-                            snapshot_token: token,
-                            from_symbol_id: from_symbol_id.to_string(),
-                            to_symbol_id: to_symbol_id.to_string(),
-                            steps,
-                            hops_visited,
-                            max_hops,
-                        });
-                    }
-                    queue.push_back((next, depth + 1));
-                }
-            }
+        let mut steps = Vec::with_capacity(edge_ids.len());
+        for eid in &edge_ids {
+            let w = stmt.query_row([eid], |r| {
+                let role_str: String = r.get(3)?;
+                let basis_str: String = r.get(9)?;
+                Ok(GraphEdgeWitness {
+                    edge_id: r.get(0)?,
+                    from_symbol_id: r.get(1)?,
+                    to_symbol_id: r.get(2)?,
+                    role: UseRole::parse(&role_str).unwrap_or(UseRole::Read),
+                    file: r.get(4)?,
+                    span: Span {
+                        start_line: r.get(5)?,
+                        start_col: r.get(6)?,
+                        end_line: r.get(7)?,
+                        end_col: r.get(8)?,
+                    },
+                    resolution_basis: ResolutionBasis::parse(&basis_str)
+                        .unwrap_or(ResolutionBasis::CompilerStatic),
+                })
+            })?;
+            steps.push(w);
         }
 
-        let provs = self.load_provenance()?;
-        let scope_complete = !provs.is_empty() && provs.iter().all(|p| p.scope_complete);
-
         Ok(PathExplanation {
-            status: if hit_budget {
-                QueryStatus::Truncated
-            } else if !scope_complete {
-                QueryStatus::Partial
-            } else {
-                QueryStatus::Complete
-            },
+            status: QueryStatus::Complete,
             snapshot_token: token,
             from_symbol_id: from_symbol_id.to_string(),
             to_symbol_id: to_symbol_id.to_string(),
-            steps: vec![],
-            hops_visited,
+            hops_visited: steps.len(),
+            steps,
             max_hops,
         })
     }
@@ -679,6 +741,19 @@ impl SqliteReadIndex {
             .optional()?)
     }
 
+    fn get_symbol_by_rowid(&self, rowid: i64) -> Result<Option<Symbol>, ReadIndexError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT symbol_id, name, qualified_name, kind, language, file,
+                        start_line, start_col, end_line, end_col, container_id, resolution_tier
+                 FROM symbols WHERE id = ?1",
+                [rowid],
+                row_to_symbol,
+            )
+            .optional()?)
+    }
+
     fn load_provenance(&self) -> Result<Vec<AnalysisProvenance>, ReadIndexError> {
         let mut stmt = self.conn.prepare(
             "SELECT revision, analysis_config, language, adapter_name, adapter_version,
@@ -781,6 +856,13 @@ fn build_schema(conn: &Connection, embedding_dim: Option<usize>) -> Result<(), R
         CREATE INDEX idx_occ_enclosing ON occurrences(enclosing_symbol_id);
         CREATE INDEX idx_occ_file ON occurrences(file);
 
+        CREATE TABLE graph_edges (
+            edge_id INTEGER PRIMARY KEY,
+            src INTEGER NOT NULL,
+            dst INTEGER NOT NULL
+        );
+        CREATE INDEX idx_graph_edges_src ON graph_edges(src);
+
         CREATE VIRTUAL TABLE symbols_fts USING fts5(
             symbol_id UNINDEXED,
             name,
@@ -840,6 +922,7 @@ fn populate_snapshot(
         }
     }
 
+    let mut sym_rowids: HashMap<&str, i64> = HashMap::with_capacity(snap.symbols.len());
     for s in &snap.symbols {
         let tier_str = match s.resolution_tier {
             ResolutionTier::Compiler => "compiler",
@@ -863,6 +946,7 @@ fn populate_snapshot(
                 tier_str,
             ],
         )?;
+        sym_rowids.insert(s.symbol_id.as_str(), tx.last_insert_rowid());
         tx.execute(
             "INSERT INTO symbols_fts (symbol_id, name, qualified_name, kind, file) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![s.symbol_id, s.name, s.qualified_name, s.kind.as_str(), s.file],
@@ -898,6 +982,18 @@ fn populate_snapshot(
                 o.uncertainty_note,
             ],
         )?;
+        let edge_id = tx.last_insert_rowid();
+        if let Some(target) = o.target_symbol_id.as_deref() {
+            if let (Some(&src), Some(&dst)) = (
+                sym_rowids.get(o.enclosing_symbol_id.as_str()),
+                sym_rowids.get(target),
+            ) {
+                tx.execute(
+                    "INSERT INTO graph_edges (edge_id, src, dst) VALUES (?1, ?2, ?3)",
+                    params![edge_id, src, dst],
+                )?;
+            }
+        }
     }
 
     tx.commit()?;
@@ -957,6 +1053,16 @@ fn floats_to_le_bytes(v: &[f32]) -> Vec<u8> {
         out.extend_from_slice(&f.to_le_bytes());
     }
     out
+}
+
+fn is_witness_limit_error(e: &rusqlite::Error) -> bool {
+    match e.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::OperationInterrupted) => true,
+        Some(rusqlite::ErrorCode::DiskFull) | Some(rusqlite::ErrorCode::TooBig) => {
+            e.to_string().contains("graph_witness:")
+        }
+        _ => false,
+    }
 }
 
 fn sanitize_fts_query(q: &str) -> String {
