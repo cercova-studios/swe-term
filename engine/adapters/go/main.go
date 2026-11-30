@@ -80,6 +80,7 @@ type goListPkg struct {
 	ImportPath string   `json:"ImportPath"`
 	Name       string   `json:"Name"`
 	GoFiles    []string `json:"GoFiles"`
+	CgoFiles   []string `json:"CgoFiles"`
 	Imports    []string `json:"Imports"`
 	Export     string   `json:"Export"`
 	Module     *struct {
@@ -116,9 +117,34 @@ func fatalf(format string, args ...any) {
 	os.Exit(1)
 }
 
+func goBinPath() string {
+	if b := os.Getenv("GO_BIN"); b != "" {
+		return b
+	}
+	return "go"
+}
+
+func resolveGoAnalysisConfig(goBin, rootAbs, pattern string) string {
+	cmd := exec.Command(goBin, "env", "GOVERSION", "GOOS", "GOARCH")
+	cmd.Dir = rootAbs
+	if out, err := cmd.Output(); err == nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if len(lines) == 3 {
+			return fmt.Sprintf("go:%s:%s/%s:pattern=%s",
+				strings.TrimSpace(lines[0]),
+				strings.TrimSpace(lines[1]),
+				strings.TrimSpace(lines[2]),
+				pattern,
+			)
+		}
+	}
+	return fmt.Sprintf("go:%s:%s/%s:pattern=%s", runtime.Version(), runtime.GOOS, runtime.GOARCH, pattern)
+}
+
 func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
+	goBin := goBinPath()
 	// Collect local packages + dependency export paths via `go list -export -json -deps`.
-	cmd := exec.Command("go", "list", "-export", "-json", "-deps", pattern)
+	cmd := exec.Command(goBin, "list", "-export", "-json", "-deps", pattern)
 	cmd.Dir = rootAbs
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -182,6 +208,10 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 			return p, err
 		}
 
+		if len(meta.CgoFiles) > 0 {
+			scopeComplete = false
+			coverageGaps = append(coverageGaps, fmt.Sprintf("cgo files in %s are not indexed: %s", importPath, strings.Join(meta.CgoFiles, ", ")))
+		}
 		var files []*ast.File
 		for _, fname := range meta.GoFiles {
 			full := filepath.Join(meta.Dir, fname)
@@ -505,11 +535,11 @@ func indexGoModule(rootAbs, revision, pattern string) (*AdapterOutput, error) {
 	return &AdapterOutput{
 		Provenance: AnalysisProvenance{
 			Revision:       revision,
-			AnalysisConfig: fmt.Sprintf("go:%s:%s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
+			AnalysisConfig: resolveGoAnalysisConfig(goBin, rootAbs, pattern),
 			Language:       "go",
 			AdapterName:    "cpg-adapter-go",
 			AdapterVersion: "0.1.0",
-			SupportedRoles: []string{"definition", "call", "read", "write", "type_ref"},
+			SupportedRoles: []string{"call", "read", "write", "type_ref"},
 			CoveredFiles:   coveredFiles,
 			ScopeComplete:  scopeComplete,
 			CoverageGaps:   coverageGaps,
@@ -550,6 +580,11 @@ func classifyGoUse(ident *ast.Ident, obj types.Object, parents map[ast.Node]ast.
 			if lhs == exprNode {
 				return "write", basis, note
 			}
+		}
+	}
+	if rng, ok := exprParent.(*ast.RangeStmt); ok && rng.Tok == token.ASSIGN {
+		if rng.Key == exprNode || rng.Value == exprNode {
+			return "write", basis, note
 		}
 	}
 	if inc, ok := exprParent.(*ast.IncDecStmt); ok && inc.X == exprNode {

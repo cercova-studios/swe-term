@@ -42,6 +42,12 @@ fn run_go_adapter(root: &Path, revision: &str) -> AdapterOutput {
 }
 
 fn run_ts_adapter(root: &Path, revision: &str) -> AdapterOutput {
+    let ts_mod = engine_root().join("adapters/ts/node_modules/typescript");
+    assert!(
+        ts_mod.exists(),
+        "TypeScript adapter dependency missing at {}. Install with: npm ci --prefix engine/adapters/ts",
+        ts_mod.display()
+    );
     let node_bin = std::env::var("NODE_BIN").unwrap_or_else(|_| "node".into());
     let adapter = engine_root().join("adapters/ts/index.mjs");
     let out = Command::new(&node_bin)
@@ -467,6 +473,50 @@ fn acceptance_3_uncertainty_and_explicit_status_contracts() {
         .unwrap();
     assert_eq!(partial_res.status, QueryStatus::Partial);
     assert_eq!(partial_res.total_count, 0);
+
+    // Incomplete graph absence in explain_path must return Partial, never Complete.
+    let partial_path = partial_idx
+        .explain_path(
+            "go:example.com/fixture/billing#Summarize",
+            "go:example.com/fixture/core#Account.Format",
+            4,
+            None,
+        )
+        .unwrap();
+    assert_eq!(partial_path.status, QueryStatus::Partial);
+
+    // Publishing an incompatible schema version fails closed before creating the DB.
+    let mut bad_ver = go_snap.clone();
+    bad_ver.schema_version = 2;
+    let bad_pub = SqliteReadIndex::publish_atomic(
+        dir.path().join("bad_v2.sqlite"),
+        &bad_ver,
+        &ProjectionOptions::default(),
+    );
+    assert!(matches!(
+        bad_pub,
+        Err(ReadIndexError::IncompatibleSchema {
+            found: 2,
+            expected: 3
+        })
+    ));
+
+    // Span extraction handles non-ASCII UTF-8 and multi-line spans without panicking.
+    let sample_lines = ["const café = a.id;", "return a.format();"];
+    let multi = cpg_schema::extract_span_text(
+        &sample_lines,
+        Span {
+            start_line: 1,
+            start_col: 7,
+            end_line: 2,
+            end_col: 18,
+        },
+    );
+    assert!(multi.contains("café") && multi.contains("return a.format()"));
+
+    // Path confinement rejects parent traversal in fetch_span.
+    let escape = cpg_schema::confine_path(&engine_root().join("fixtures/go/rev1"), "../rev2/go.mod");
+    assert!(escape.is_err());
 
     // SyntacticHeuristic symbol cannot establish zero uses as Complete.
     let mut heur_snap = go_snap.clone();

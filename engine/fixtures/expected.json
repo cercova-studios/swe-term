@@ -24,7 +24,7 @@
         { "file": "billing/billing.go", "start_line": 6, "start_col": 11, "end_line": 6, "end_col": 17, "role": "call", "enclosing": "go:example.com/fixture/billing#RenderBoth", "consumer_scope": "example.com/fixture/billing" },
         { "file": "core/types.go", "start_line": 24, "start_col": 11, "end_line": 24, "end_col": 17, "role": "call", "enclosing": "go:example.com/fixture/core#Helper", "consumer_scope": "example.com/fixture/core" },
         { "file": "rebind/rebind.go", "start_line": 6, "start_col": 11, "end_line": 6, "end_col": 17, "role": "call", "enclosing": "go:example.com/fixture/rebind#ReadActive", "consumer_scope": "example.com/fixture/rebind" },
-        { "file": "reporting/reporting.go", "start_line": 6, "start_col": 45, "end_line": 6, "end_col": 51, "role": "call", "enclosing": "go:example.com/fixture/reporting#Audit", "consumer_scope": "example.com/fixture/reporting" }
+        { "file": "reporting/reporting.go", "start_line": 6, "start_col": 47, "end_line": 6, "end_col": 53, "role": "call", "enclosing": "go:example.com/fixture/reporting#Audit", "consumer_scope": "example.com/fixture/reporting" }
       ],
       "formatter_format_refs": [
         { "file": "billing/billing.go", "start_line": 14, "start_col": 11, "end_line": 14, "end_col": 17, "role": "call", "enclosing": "go:example.com/fixture/billing#FormatAny", "consumer_scope": "example.com/fixture/billing", "basis": "compiler_interface_static" }

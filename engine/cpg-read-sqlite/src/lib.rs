@@ -1,7 +1,8 @@
 use cpg_schema::{
-    AnalysisProvenance, CpgSnapshot, GraphEdgeWitness, LookupRequest, LookupResponse, Occurrence,
-    PathExplanation, QueryStatus, ResolutionBasis, ResolutionTier, SearchCandidate, Span,
-    SpanExcerpt, Symbol, SymbolKind, SymbolSelector, UseRole,
+    confine_path, extract_span_text, AnalysisProvenance, CpgSnapshot, GraphEdgeWitness,
+    LookupRequest, LookupResponse, Occurrence, PathExplanation, QueryStatus, ResolutionBasis,
+    ResolutionTier, SearchCandidate, Span, SpanExcerpt, Symbol, SymbolKind, SymbolSelector,
+    UseRole, SCHEMA_VERSION,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -9,10 +10,12 @@ use sqlite_vec::sqlite3_vec_init;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Once;
 use thiserror::Error;
 
 static VEC_INIT: Once = Once::new();
+static PUBLISH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn ensure_sqlite_vec_registered() {
     VEC_INIT.call_once(|| unsafe {
@@ -30,6 +33,8 @@ pub enum ReadIndexError {
     Io(#[from] std::io::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("incompatible snapshot schema v{found} (expected v{expected}): reindex required")]
+    IncompatibleSchema { found: u32, expected: u32 },
     #[error("stale snapshot token: expected {expected}, actual {actual}")]
     StaleSnapshot { expected: String, actual: String },
     #[error("stale span for {file}: expected sha256 {expected_sha256}, got {actual_sha256}")]
@@ -79,12 +84,21 @@ impl SqliteReadIndex {
     where
         F: FnOnce() -> Result<(), ReadIndexError>,
     {
+        if snap.schema_version != SCHEMA_VERSION {
+            return Err(ReadIndexError::IncompatibleSchema {
+                found: snap.schema_version,
+                expected: SCHEMA_VERSION,
+            });
+        }
         ensure_sqlite_vec_registered();
         let db_path = db_path.as_ref();
         if let Some(parent) = db_path.parent() {
-            fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
         }
-        let tmp_path = db_path.with_extension(format!("sqlite.tmp.{}", std::process::id()));
+        let seq = PUBLISH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = db_path.with_extension(format!("sqlite.tmp.{}.{seq}", std::process::id()));
         if tmp_path.exists() {
             let _ = fs::remove_file(&tmp_path);
         }
@@ -514,9 +528,14 @@ impl SqliteReadIndex {
             }
         }
 
+        let provs = self.load_provenance()?;
+        let scope_complete = !provs.is_empty() && provs.iter().all(|p| p.scope_complete);
+
         Ok(PathExplanation {
             status: if hit_budget {
                 QueryStatus::Truncated
+            } else if !scope_complete {
+                QueryStatus::Partial
             } else {
                 QueryStatus::Complete
             },
@@ -529,7 +548,7 @@ impl SqliteReadIndex {
         })
     }
 
-    /// Revision-aware span fetch: verifies disk file SHA-256 against `covered_files` in SQLite.
+    /// Revision-aware span fetch: confines path to `source_root` and verifies disk file SHA-256 against `covered_files`.
     pub fn fetch_span(
         &self,
         source_root: impl AsRef<Path>,
@@ -557,7 +576,8 @@ impl SqliteReadIndex {
         let expected_sha =
             expected_sha.ok_or_else(|| ReadIndexError::FileNotCovered(file.to_string()))?;
 
-        let bytes = fs::read(source_root.as_ref().join(file))?;
+        let safe_path = confine_path(source_root.as_ref(), file)?;
+        let bytes = fs::read(&safe_path)?;
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
         let actual_sha = hex::encode(hasher.finalize());
@@ -933,20 +953,4 @@ fn sanitize_fts_query(q: &str) -> String {
         .filter(|tok| !tok.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn extract_span_text(lines: &[&str], span: Span) -> String {
-    if span.start_line == 0 || span.start_line as usize > lines.len() {
-        return String::new();
-    }
-    if span.start_line == span.end_line {
-        let line = lines[span.start_line as usize - 1];
-        let start = (span.start_col.saturating_sub(1) as usize).min(line.len());
-        let end = (span.end_col.saturating_sub(1) as usize).min(line.len());
-        if start <= end {
-            return line[start..end].to_string();
-        }
-        return String::new();
-    }
-    String::new()
 }

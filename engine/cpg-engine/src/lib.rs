@@ -80,7 +80,7 @@ impl Engine {
             });
         }
         if let Some(cfg) = &self.analysis_config {
-            if !cfg.is_empty() && !s.analysis_config.is_empty() && cfg != &s.analysis_config {
+            if cfg != &s.analysis_config {
                 return Err(EngineError::ConfigMismatch {
                     expected: cfg.clone(),
                     actual: s.analysis_config,

@@ -271,8 +271,19 @@ impl CpgSnapshot {
         }
     }
 
-    pub fn from_adapters(revision: impl Into<String>, outputs: Vec<AdapterOutput>) -> Self {
+    pub fn from_adapters(
+        revision: impl Into<String>,
+        outputs: Vec<AdapterOutput>,
+    ) -> Result<Self, String> {
         let rev = revision.into();
+        for o in &outputs {
+            if o.provenance.revision != rev {
+                return Err(format!(
+                    "adapter {} provenance revision '{}' does not match target revision '{}'",
+                    o.provenance.adapter_name, o.provenance.revision, rev
+                ));
+            }
+        }
         let mut configs: Vec<String> = outputs
             .iter()
             .map(|o| o.provenance.analysis_config.clone())
@@ -287,6 +298,20 @@ impl CpgSnapshot {
             symbols.extend(o.symbols);
             occurrences.extend(o.occurrences);
         }
+        provenance.sort_by(|a, b| {
+            (
+                &a.language,
+                &a.adapter_name,
+                &a.adapter_version,
+                &a.revision,
+            )
+                .cmp(&(
+                    &b.language,
+                    &b.adapter_name,
+                    &b.adapter_version,
+                    &b.revision,
+                ))
+        });
         symbols.sort();
         symbols.dedup_by(|a, b| a.symbol_id == b.symbol_id);
         occurrences.sort_by(|a, b| {
@@ -298,7 +323,7 @@ impl CpgSnapshot {
             ))
         });
         occurrences.dedup_by(|a, b| a.occurrence_id == b.occurrence_id);
-        Self {
+        Ok(Self {
             schema_version: SCHEMA_VERSION,
             revision: rev,
             analysis_config,
@@ -307,13 +332,96 @@ impl CpgSnapshot {
             occurrences,
             defs: Vec::new(),
             calls: Vec::new(),
-        }
+        })
     }
 
-    /// Deterministic token binding revision + analysis configuration.
+    /// Injective, deterministic token binding schema version, revision, and analysis configuration.
     pub fn snapshot_token(&self) -> String {
-        format!("v{}@{}#{}", self.schema_version, self.revision, self.analysis_config)
+        format!(
+            "v{}:{}:{}:{}:{}",
+            self.schema_version,
+            self.revision.len(),
+            self.revision,
+            self.analysis_config.len(),
+            self.analysis_config
+        )
     }
+}
+
+/// Extracts text for a 1-based `(line, UTF-8 byte column)` span without ever panicking
+/// on non-ASCII char boundaries or out-of-range coordinates. Supports single- and multi-line spans.
+pub fn extract_span_text(lines: &[&str], span: Span) -> String {
+    if span.start_line == 0 || span.start_line as usize > lines.len() || span.end_line < span.start_line {
+        return String::new();
+    }
+    let floor_boundary = |s: &str, mut idx: usize| -> usize {
+        idx = idx.min(s.len());
+        while idx > 0 && !s.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        idx
+    };
+    let ceil_boundary = |s: &str, mut idx: usize| -> usize {
+        idx = idx.min(s.len());
+        while idx < s.len() && !s.is_char_boundary(idx) {
+            idx += 1;
+        }
+        idx
+    };
+
+    if span.start_line == span.end_line {
+        let line = lines[span.start_line as usize - 1];
+        let start = floor_boundary(line, span.start_col.saturating_sub(1) as usize);
+        let end = ceil_boundary(line, span.end_col.saturating_sub(1) as usize);
+        return if start <= end {
+            line[start..end].to_string()
+        } else {
+            String::new()
+        };
+    }
+
+    let mut parts = Vec::new();
+    let end_line = (span.end_line as usize).min(lines.len());
+    for lno in span.start_line as usize..=end_line {
+        let line = lines[lno - 1];
+        if lno == span.start_line as usize {
+            let start = floor_boundary(line, span.start_col.saturating_sub(1) as usize);
+            parts.push(&line[start..]);
+        } else if lno == end_line {
+            let end = ceil_boundary(line, span.end_col.saturating_sub(1) as usize);
+            parts.push(&line[..end]);
+        } else {
+            parts.push(line);
+        }
+    }
+    parts.join("\n")
+}
+
+/// Confines a repo-relative `file` path to `source_root`, rejecting absolute paths,
+/// parent traversal (`..`), and symlinks that escape `source_root`.
+pub fn confine_path(source_root: &std::path::Path, file: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::io::{Error, ErrorKind};
+    use std::path::{Component, Path};
+    let rel = Path::new(file);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            format!("path escapes source root: {file}"),
+        ));
+    }
+    let canon_root = std::fs::canonicalize(source_root)?;
+    let canon_target = std::fs::canonicalize(canon_root.join(rel))?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            format!("canonical path escapes source root: {file}"),
+        ));
+    }
+    Ok(canon_target)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
