@@ -103,6 +103,25 @@ function indexTypeScript(rootAbs, revision) {
   const symbolsMap = new Map();
   const occMap = new Map();
 
+  function enclosingContainerPath(decl, sf) {
+    const parts = [];
+    let curr = decl.parent;
+    while (curr && !ts.isSourceFile(curr)) {
+      if (
+        (ts.isClassDeclaration(curr) ||
+          ts.isInterfaceDeclaration(curr) ||
+          ts.isEnumDeclaration(curr) ||
+          ts.isModuleDeclaration(curr)) &&
+        curr.name
+      ) {
+        parts.push(curr.name.getText(sf));
+      }
+      curr = curr.parent;
+    }
+    parts.reverse();
+    return parts.length > 0 ? parts.join(".") : null;
+  }
+
   function canonicalSymbolInfo(sym) {
     if (!sym) return null;
     let resolved = sym;
@@ -117,7 +136,7 @@ function indexTypeScript(rootAbs, revision) {
 
     let name = resolved.getName();
     let kind = null;
-    let containerName = null;
+    const containerName = enclosingContainerPath(decl, sf);
     let nameNode = decl.name || decl;
 
     if (ts.isClassDeclaration(decl) && decl.name) {
@@ -130,9 +149,6 @@ function indexTypeScript(rootAbs, revision) {
       kind = "type";
     } else if (ts.isEnumMember(decl)) {
       kind = "field";
-      if (decl.parent && decl.parent.name) {
-        containerName = decl.parent.name.getText(sf);
-      }
     } else if (ts.isModuleDeclaration(decl) && decl.name) {
       kind = "module";
     } else if (ts.isFunctionDeclaration(decl) && decl.name) {
@@ -144,26 +160,18 @@ function indexTypeScript(rootAbs, revision) {
       ts.isSetAccessorDeclaration(decl)
     ) {
       kind = "method";
-      if (decl.parent && decl.parent.name) {
-        containerName = decl.parent.name.getText(sf);
-      }
     } else if (ts.isConstructorDeclaration(decl)) {
       kind = "method";
       name = "constructor";
-      if (decl.parent && decl.parent.name) {
-        containerName = decl.parent.name.getText(sf);
-      }
+      nameNode = decl.getFirstToken(sf) || decl;
     } else if (ts.isPropertyDeclaration(decl) || ts.isPropertySignature(decl)) {
       kind = "field";
-      if (decl.parent && decl.parent.name) {
-        containerName = decl.parent.name.getText(sf);
-      }
     } else if (
       ts.isVariableDeclaration(decl) &&
       decl.parent &&
       decl.parent.parent &&
       ts.isVariableStatement(decl.parent.parent) &&
-      ts.isSourceFile(decl.parent.parent.parent)
+      (ts.isSourceFile(decl.parent.parent.parent) || ts.isModuleBlock(decl.parent.parent.parent))
     ) {
       kind =
         decl.initializer &&
@@ -207,7 +215,7 @@ function indexTypeScript(rootAbs, revision) {
     if (ts.isConstructorDeclaration(decl)) {
       const sf = decl.getSourceFile();
       const rel = toRelPosix(rootAbs, sf.fileName);
-      const containerName = decl.parent && decl.parent.name ? decl.parent.name.getText(sf) : null;
+      const containerName = enclosingContainerPath(decl, sf);
       if (!containerName) return null;
       const modDisplay = rel.replace(/^src\//, "").replace(/\.tsx?$/, "");
       const symbol_id = `ts:${rel}#${containerName}.constructor`;
@@ -218,7 +226,7 @@ function indexTypeScript(rootAbs, revision) {
         kind: "method",
         language: "typescript",
         file: rel,
-        span: makeSpan(sf, decl),
+        span: makeSpan(sf, decl.getFirstToken(sf) || decl),
         container_id: `ts:${rel}#${containerName}`,
         resolution_tier: "compiler",
       };

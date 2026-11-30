@@ -335,15 +335,35 @@ impl CpgSnapshot {
         })
     }
 
-    /// Injective, deterministic token binding schema version, revision, and analysis configuration.
+    /// Injective, content-bound deterministic token binding schema version, revision,
+    /// analysis configuration, and the SHA-256 digest of all covered source files.
     pub fn snapshot_token(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut files: Vec<(&str, &str)> = self
+            .provenance
+            .iter()
+            .flat_map(|p| p.covered_files.iter())
+            .map(|fd| (fd.file.as_str(), fd.sha256.as_str()))
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+
+        let mut hasher = Sha256::new();
+        for (file, digest) in files {
+            hasher.update((file.len() as u64).to_le_bytes());
+            hasher.update(file.as_bytes());
+            hasher.update((digest.len() as u64).to_le_bytes());
+            hasher.update(digest.as_bytes());
+        }
+        let content_hash = hex::encode(hasher.finalize());
         format!(
-            "v{}:{}:{}:{}:{}",
+            "v{}:{}:{}:{}:{}:{}",
             self.schema_version,
             self.revision.len(),
             self.revision,
             self.analysis_config.len(),
-            self.analysis_config
+            self.analysis_config,
+            &content_hash[..16]
         )
     }
 }

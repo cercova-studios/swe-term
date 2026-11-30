@@ -33,6 +33,7 @@ pub enum EngineError {
 pub struct Engine {
     store: SnapshotStore,
     layers: Vec<Manifest>,
+    generation: u64,
     head: Option<String>,
     analysis_config: Option<String>,
 }
@@ -41,11 +42,13 @@ impl Engine {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, EngineError> {
         let store = SnapshotStore::open(path)?;
         let layers = store.discover_manifests()?;
+        let generation = layers.last().map(|m| m.generation).unwrap_or(0);
         let head = layers.last().map(|m| m.revision.clone());
         let analysis_config = layers.last().map(|m| m.analysis_config.clone());
         Ok(Self {
             store,
             layers,
+            generation,
             head,
             analysis_config,
         })
@@ -65,6 +68,7 @@ impl Engine {
 
     pub fn ingest_base(&mut self, s: CpgSnapshot) -> Result<(), EngineError> {
         let m = self.store.write_snapshot(&s)?;
+        self.generation = m.generation;
         self.analysis_config = Some(s.analysis_config);
         self.head = Some(s.revision);
         self.layers = vec![m];
@@ -90,7 +94,7 @@ impl Engine {
         let next_layer = self.layers.last().map(|m| m.layer + 1).unwrap_or(1);
         let m = self
             .store
-            .write_overlay_at_layer(&s, parent, next_layer)?;
+            .write_overlay_at_layer(&s, parent, next_layer, self.generation)?;
         self.layers.push(m);
         self.head = Some(s.revision);
         Ok(())
