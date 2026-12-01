@@ -149,101 +149,20 @@ may refine their representation without weakening Sections 6 or 10.
 - The reference deployment is a local modular monolith and single Go binary.
 - Sidecars are optional, independently restartable processes with versioned,
   bounded protocols.
-- **Implemented:** [`extensions/distiller`](extensions/distiller/README.md) is
-  a standalone Rust URL/HTML-to-Markdown/JSON/EPUB CLI and library. Install locally with
-  `cargo install --path extensions/distiller --locked`; the binary is `distiller`.
-  Its deterministic path preserves code text/whitespace and numeric content,
-  uses TeX annotations or MathML for equations, and retains complex tables as
-  sanitized HTML. Prose cleanup excludes technical content; DOM sanitization
-  and URL resolution operate on attributes. Renderer support remains external.
-  Its `--stdin --base-url URL` extraction accepts bounded UTF-8 HTML without source fetching
-  or invoking a model; EPUB cover production may separately call Muse. JSON stdout uses `article-extraction/v1` with the exact
-  caller-supplied URL, snapshot SHA-256, extractor provenance, and Markdown,
-  allowing independent consumers to validate retained evidence through pipes.
-  Versioned arXiv EPUB/KFX inputs prefer the complete HTML article and check its
-  matching PDF; a versioned local PDF stamp selects the same route. Other HTML
-  can pair with a local `--pdf-source`. `html_first.rs` compares visible prose
-  witnesses, restores uniquely associated missing artwork and isolated text, and
-  rejects ambiguous gaps. A sidecar receipt binds both sources and output hashes
-  while recording unchecked short spans and native-region equivalence. Semantic
-  completeness and reading-order correctness still require source inspection.
-  Its deterministic EPUB mode packages cleaned structured HTML through sandboxed
-  Pandoc, with typography, metadata and heading navigation. Raster images are
-  linked to retained caption descriptions; explicit table-header roles and narrow
-  LaTeXML visual-header inference improve accessible structure. Empty layout tables
-  without media are removed while preserving anchors; equation tables use separate typography.
-  Visual header inference and caption fallback do not prove semantic accessibility.
-  Raster images are
-  decoded under limits; local files stay beneath the HTML resource directory,
-  and URL/file modes fetch bounded HTTP(S) assets. Stdin never fetches. WebP
-  becomes PNG. Output publication never overwrites an existing EPUB.
-  Every successful EPUB has a cover: a caller-supplied PNG/JPEG (`--cover`), a
-  verified cache entry, or Muse artwork with exact locally rasterized typography.
-  `MODEL_API_KEY` is injected at runtime; one request per cache miss, no automatic
-  paid retries. Generation failure prevents publication. Cache reservations
-  retain ambiguous billing after interruption. `cover.rs` owns the bounded Muse
-  request, licensed bundled font, grayscale profile and PNG provenance.
-  Born-digital PDF conversion uses a bounded Rust/PDFium worker to extract
-  source spans, font/position evidence, bookmarks and raster figures. A separate
-  `pdf_reconstruct.rs` stage uses OpenRouter `deepseek/deepseek-v4.1-flash` with
-  strict JSON Schema to assign source IDs
-  to semantic blocks. Rust rejects missing/duplicate IDs, invented prose,
-  invalid joins and unsafe furniture removals before EPUB publication. Each page
-  pair requires a draft and a separately validated source review before caching.
-  Oversized source packets split into single pages and shrink optional neighboring
-  context without truncating owned spans; the 256 KiB cap covers source JSON.
-  Exact source spellings can preserve compound separators. Related spellings
-  select a bounded join-only model review, with evidence-bound decision caches.
-  Unresolved decision-cache misses require credentials; invalid replies prevent publication.
-  Bounded heading history, the book outline and intact-word witnesses aid review;
-  captions remain separate from prose continuing across floating tables.
-  Validated geometry repairs baseline numeral spacing, same-line run-ins and
-  uniquely located linked callouts on fresh and cached plans. A bounded typography
-  heuristic closes em dashes within aligned adjacent lines; explicit spacing and
-  ambiguous page/column boundaries remain unchanged. The receipt hashes the effective
-  normalized plan and rendered HTML for comparison. Ordinary drafts and source review
-  start with low reasoning and treat candidates as user data. Dense word-level
-  pages can use geometry-bound source-line runs and batch-specific selectable-ID
-  schemas, then expand to original IDs before validation. A missing run is
-  restored only when every omission on the owned pages is the unique next
-  same-column line of a hyphenated selected run. A prose block that alternates
-  across the gutter on the same baseline is split into the left column and then
-  the right column when each side is already in order. A scrambled side stays unchanged. Any
-  other join across a detected gutter is rejected when the spans share a
-  baseline band; moving from the bottom of one column to the top of the next
-  remains valid. Owned packets with runs use a reduced reasoning profile; the
-  exact levels are in [`extensions/distiller/ARCHITECTURE.md`](extensions/distiller/ARCHITECTURE.md).
-  Separate source review and the output budget remain.
-  A dense two-page packet that exhausts validation retries can recover with one
-  complete owned page; accepted caches replay before repeating model work. All
-  validation and source-review gates remain. Cross-page note linking still requires
-  both endpoints inside the owned packet. A heading made only of furniture-eligible
-  page folios is omitted and does not clear the surrounding prose continuation.
-  Malformed replies are not replayed.
-  Draft and review retries can repair their latest typed source-ID candidate with
-  bounded block-range edits; the assembled plan still passes full validation.
-  The initial independent source review requests a complete plan.
-  Every rejected-response retry disables reasoning within the existing attempt cap.
-  Native regions are rendered before model calls. Opaque source anchors protect
-  glyph/image/graphic membership; the model chooses semantic roles and reading order.
-  Review policy participates in cache identity and receipts; diagnostics stay
-  outside the reading flow. Scans,
-  graphic-only pages and rotated/skewed/stretched Forms fail explicitly. Native
-  bold/italic ranges survive in prose. Equations, mathematical/complex tables and
-  vector figures use source-bound color crops with complete intersecting-object
-  ownership and pixel receipts from a second bounded native worker. Native anchors
-  can remain within paragraph/note flow; hidden numeric members remain link candidates.
-  Ordinary text tables remain semantic. A narrowly aligned bold native header can
-  become real column-header cells above a stable semantic body; math, spanning
-  labels and referenced callouts retain native rendering. Inseparable inline formulas retain a whole
-  source line as an image. General textbook semantics, accessible mathematical
-  notation and reading-device acceptance remain targets.
-  CLI-only KFX output reuses that EPUB path and invokes independent `epub-to-kfx`
-  (Amazon Previewer/KFX Output). `scripts/save2kindle.py` composes URL/local-file
-  conversion and independent `kindle-send` delivery, retaining KFX on transfer
-  failure. Delivery uses the configured Kindle SSH alias and SHA-256 verification
-  without overwriting existing books. Its Go tool adapter remains a target,
-  as described in Section 9.
+- **Implemented (standalone; not yet called by the harness):**
+  [`extensions/distiller`](extensions/distiller/README.md) is a Rust CLI and
+  library that converts URLs, HTML and born-digital PDFs to Markdown,
+  `article-extraction/v1` JSON, EPUB and KFX. Install with
+  `cargo install --path extensions/distiller --locked`; the binary is
+  `distiller`. Its Go tool adapter remains a target (Section 9).
+  Boundary facts this contract owns: `--stdin` extraction never fetches a
+  source or calls a model; EPUB publication never overwrites an existing
+  file; EPUB covers (Muse) and PDF reconstruction (OpenRouter) make paid
+  external model calls with `MODEL_API_KEY` injected at runtime; a cover costs
+  one request per cache miss with no automatic paid retry, and cache
+  reservations keep ambiguous billing visible after an interruption;
+  rendering is left to the consumer. Pipeline stages, validation gates and limits are in
+  [`extensions/distiller/ARCHITECTURE.md`](extensions/distiller/ARCHITECTURE.md).
 - Moving to services requires a measured isolation, scaling, or ownership pain;
   it is not the default evolution path.
 - State formats and journal schemas outlive implementations and require explicit
@@ -368,8 +287,11 @@ These are non-negotiable and require mechanical enforcement or tests:
   may propose an experiment; it cannot promote a claim into architecture.
 - Architectural drift is sensed continuously by [`cmd/drift`](cmd/drift)
   against [`cmd/drift/baseline.json`](cmd/drift/baseline.json).
-  It is a **ratchet, not a threshold**: it blocks new or worsened values rather
-  than enforcing an absolute target. Re-baselining is therefore a deliberate,
+  It is a **ratchet, not a threshold**: it flags new or worsened values rather
+  than enforcing an absolute target. `just ci` runs it in report mode;
+  `just drift-strict` fails on any regression. Per-change gates live in
+  [`internal/architecture/fitness_test.go`](internal/architecture/fitness_test.go).
+  Re-baselining is a deliberate,
   justified act, never a way to clear a red signal. Every baseline move must
   name the change that caused it and why the new level is accepted; the record
   lives in the wiki's

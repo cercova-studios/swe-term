@@ -169,6 +169,11 @@ func collect(root string) ([]signal, error) {
 		return nil, err
 	}
 
+	onboarding, err := wordCount(root, requiredReading)
+	if err != nil {
+		return nil, err
+	}
+
 	ratio := 0.0
 	if sourceLines > 0 {
 		ratio = float64(testLines) / float64(sourceLines)
@@ -195,7 +200,30 @@ func collect(root string) ([]signal, error) {
 			Name: "test_to_source_line_ratio", Value: math.Round(ratio*1000) / 1000, HigherIsBetter: true,
 			Note: "test lines per source line; falling means code is outgrowing its tests",
 		},
+		{
+			Name: "onboarding_words", Value: float64(onboarding),
+			Note: "words an agent must read before working (" + strings.Join(requiredReading, ", ") +
+				"); every token here is spent before the task starts. A drop must remove content, not move required reading into linked files",
+		},
 	}, nil
+}
+
+// requiredReading is the onboarding set AGENTS.md makes mandatory. Changing
+// this list moves the baseline, so it needs the same justification (§11).
+var requiredReading = []string{"AGENTS.md", "ARCHITECTURE.md", "CONTRIBUTING.md"}
+
+// wordCount counts whitespace-separated words, so rewrapping lines does not
+// move the signal.
+func wordCount(root string, files []string) (int, error) {
+	total := 0
+	for _, name := range files {
+		content, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			return 0, err
+		}
+		total += len(strings.Fields(string(content)))
+	}
+	return total, nil
 }
 
 // walkGo parses every Go file in the module once, collecting the signals that
