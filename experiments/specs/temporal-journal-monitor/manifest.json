@@ -18,7 +18,7 @@
     "kind": "directory",
     "locator": "fixtures",
     "revision": "temporal-monitor-trace-corpus-v4",
-    "content_digest": "sha256:93d87fa07cb1ed8c22e2884faa2f7e03926a0d523ba9dcceaa163e7a1538542a"
+    "content_digest": "sha256:b5e07b6e34b4c35ae4f0e2a124c684ad07a67a585e8b54c252ccf2bacf8b3502"
   },
   "environment": {
     "adapter": "process",
@@ -55,7 +55,7 @@
       "command": [
         "go",
         "test",
-        "./internal/core",
+        "./core",
         "-run",
         "^TestControlMonitorControlTrace$",
         "-count=1"
@@ -70,7 +70,7 @@
       "command": [
         "go",
         "test",
-        "./internal/core",
+        "./core",
         "-run",
         "^(TestControlMonitorTreatmentTrace|TestControlMonitorLegalTrace|TestControlMonitorRejectsIllegalTracesWithStableRules|TestControlMonitorRetainsFailedReceipt|TestControlMonitorRepeatedTargetKeepsReceipt|TestControlMonitorReplayDuplicateAndSequenceRules|TestControlMonitorPrefixReplayMatchesUninterruptedTrace|TestControlMonitorBoundsEffectDeclaration|TestControlMonitorRejectsUnobservableMutationDeclaration|TestControlMonitorDeclaredReadKeepsReceipt|TestControlEventReplayIsIdempotentAcrossEffectsShapes)$",
         "-count=1"

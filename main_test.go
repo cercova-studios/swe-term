@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"swe-term/internal/config"
-	"swe-term/internal/core"
-	"swe-term/internal/provider/mock"
+	"github.com/cercova-studios/swe-term/core"
+	"github.com/cercova-studios/swe-term/internal/config"
+	"github.com/cercova-studios/swe-term/internal/provider/mock"
 )
 
 func mockResult() config.Result {

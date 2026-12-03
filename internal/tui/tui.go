@@ -12,8 +12,8 @@ import (
 	"charm.land/glamour/v2"
 	"charm.land/lipgloss/v2"
 
-	"swe-term/internal/config"
-	"swe-term/internal/core"
+	"github.com/cercova-studios/swe-term/core"
+	"github.com/cercova-studios/swe-term/internal/config"
 )
 
 const helpText = `slash commands

@@ -21,7 +21,7 @@ import (
 )
 
 // modulePrefix is this module's path, per go.mod.
-const modulePrefix = "swe-term"
+const modulePrefix = "github.com/cercova-studios/swe-term"
 
 // goPackage is the subset of `go list -json` this test consumes.
 type goPackage struct {
@@ -46,7 +46,9 @@ type rule struct {
 	Because   string // what breaks if this is violated
 }
 
-func isInternal(pkg string) bool { return strings.HasPrefix(pkg, modulePrefix) }
+func isInternal(pkg string) bool {
+	return pkg == modulePrefix || strings.HasPrefix(pkg, modulePrefix+"/")
+}
 
 // isThirdParty reports whether an import path belongs to an external module.
 // Standard-library paths have no dot in their first segment ("os", "net/http");
@@ -70,8 +72,10 @@ func under(prefix string) func(string) bool {
 }
 
 func rules() []rule {
-	core := modulePrefix + "/internal/core"
+	core := modulePrefix + "/core"
+	agent := modulePrefix + "/agent"
 	tui := modulePrefix + "/internal/tui"
+	config := modulePrefix + "/internal/config"
 	providers := modulePrefix + "/internal/provider"
 	experimentctl := modulePrefix + "/cmd/experimentctl"
 	drift := modulePrefix + "/cmd/drift"
@@ -92,6 +96,16 @@ func rules() []rule {
 			Forbidden: func(_, dep string) bool { return isInternal(dep) && dep != core },
 			Because: "core defines the contracts others depend on; if it depends back on " +
 				"config, tui, or a provider, the dependency direction has inverted",
+		},
+		{
+			Name:     "agent_does_not_import_the_product",
+			Contract: "ARCHITECTURE.md §9: Go imports core; agent excludes product packages",
+			Subject:  exactly(agent),
+			Forbidden: func(_, dep string) bool {
+				return under(tui)(dep) || under(config)(dep) || under(providers)(dep)
+			},
+			Because: "the kernel is the importable surface; a TUI, config, or provider " +
+				"import would force every embedder to take the product",
 		},
 		{
 			Name:      "frontend_does_not_own_provider_semantics",
