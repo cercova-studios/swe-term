@@ -1,7 +1,7 @@
 # Frozen temporal-monitor trace corpus
 
 This directory defines `temporal-monitor-trace-corpus-v2`. Its executable form
-is the trace tests in `internal/core/control_monitor_test.go` (one table-driven
+is the trace tests in `core/control_monitor_test.go` (one table-driven
 illegal-trace test plus sequential legal, replay, retention, and bounds tests),
 pinned by `executable-corpus.sha256` (sha256sum format, repository-relative
 paths) so the manifest `content_digest` covers the executable traces, not only
@@ -47,5 +47,5 @@ trace.
 
 Changing a row, executable trace, or rule identifier requires a new fixture
 revision, a regenerated `executable-corpus.sha256`
-(`sha256sum internal/core/control_monitor_test.go` from the repository root),
+(`sha256sum core/control_monitor_test.go` from the repository root),
 and a recalculated manifest digest.

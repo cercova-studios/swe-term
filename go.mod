@@ -1,4 +1,4 @@
-module swe-term
+module github.com/cercova-studios/swe-term
 
 go 1.26.0
 

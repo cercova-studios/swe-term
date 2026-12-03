@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"swe-term/internal/core"
+	"github.com/cercova-studios/swe-term/core"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"swe-term/internal/core"
+	"github.com/cercova-studios/swe-term/core"
 )
 
 type statusState struct {

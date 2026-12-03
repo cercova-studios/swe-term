@@ -18,7 +18,7 @@
     "kind": "directory",
     "locator": "fixtures",
     "revision": "receipt-trace-corpus-v2",
-    "content_digest": "sha256:85b3ff76efa3a901f738af47ed588f9b910e82557ed1a9c29dbf1412d43e5e32"
+    "content_digest": "sha256:e732594b7162f4d6ed96a1994c70540b8652d9f3b74cbb180818da7a3595cd10"
   },
   "environment": {
     "adapter": "process",
@@ -45,13 +45,13 @@
     {
       "name": "control",
       "description": "A test-local baseline permits a lifecycle claim whenever a receipt reports pass, without comparing its identity to current obligation state.",
-      "command": ["go", "test", "./internal/core", "-run", "^TestReceiptGateControlTrace$", "-count=1"],
+      "command": ["go", "test", "./core", "-run", "^TestReceiptGateControlTrace$", "-count=1"],
       "config": {"identity_gate": false}
     },
     {
       "name": "treatment",
       "description": "A pure receipt reducer permits a lifecycle claim only when a sealed passing receipt exactly matches current obligation identity.",
-      "command": ["go", "test", "./internal/core", "-run", "^(TestReceiptGateTraces|TestReceiptGateReplayIsByteEquivalent|TestReceiptGateDoesNotMutateInputState)$", "-count=1"],
+      "command": ["go", "test", "./core", "-run", "^(TestReceiptGateTraces|TestReceiptGateReplayIsByteEquivalent|TestReceiptGateDoesNotMutateInputState)$", "-count=1"],
       "config": {"identity_gate": true}
     }
   ],

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"swe-term/internal/core"
+	"github.com/cercova-studios/swe-term/core"
 )
 
 const Name = "mock"

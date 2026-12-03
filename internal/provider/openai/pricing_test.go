@@ -7,7 +7,7 @@ import (
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 
-	"swe-term/internal/core"
+	"github.com/cercova-studios/swe-term/core"
 )
 
 func TestCostForUsageUsesInputOutputAndCacheRates(t *testing.T) {

@@ -10,12 +10,12 @@ import (
 
 	"charm.land/glamour/v2"
 
-	"swe-term/internal/config"
-	"swe-term/internal/core"
-	"swe-term/internal/provider/mock"
-	openaiprovider "swe-term/internal/provider/openai"
-	"swe-term/internal/telemetry"
-	"swe-term/internal/tui"
+	"github.com/cercova-studios/swe-term/core"
+	"github.com/cercova-studios/swe-term/internal/config"
+	"github.com/cercova-studios/swe-term/internal/provider/mock"
+	openaiprovider "github.com/cercova-studios/swe-term/internal/provider/openai"
+	"github.com/cercova-studios/swe-term/internal/telemetry"
+	"github.com/cercova-studios/swe-term/internal/tui"
 )
 
 // version labels telemetry resources. It is not read from build info because

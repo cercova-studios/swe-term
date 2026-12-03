@@ -17,10 +17,10 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 	"go.opentelemetry.io/otel/trace"
 
-	"swe-term/internal/core"
+	"github.com/cercova-studios/swe-term/core"
 )
 
-const tracerName = "swe-term/internal/telemetry"
+const tracerName = "github.com/cercova-studios/swe-term/internal/telemetry"
 
 // Keys with no gen_ai.* equivalent at v1.41.0. Cost follows OpenInference,
 // which defines it; gen_ai.* defines no cost attribute at any version.

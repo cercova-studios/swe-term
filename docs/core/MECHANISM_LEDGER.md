@@ -31,11 +31,11 @@ A mechanism without a row does not ship by default.
 
 | Mechanism | Kind | Status | Owner | Evidence | Models | Verdict | Review when |
 |---|---|---|---|---|---|---|---|
-| Receipt-gated lifecycle claims | boundary | Implemented (reducer only) | `internal/core/receipt_gate.go`, invariant 6 | `evidence-gated-lifecycle` (complete, accepted) | — (deterministic traces) | keep; friction unmeasured | First loop-driven task run |
-| Temporal control-journal monitor | boundary | Implemented | `internal/core/journal.go`, `internal/core/control_monitor.go`, §6 | `temporal-journal-monitor` (complete, corpus v4) | — (deterministic traces) | keep; friction unmeasured | First loop-driven task run |
-| Effect declarations | boundary | Implemented | `internal/core/effect.go`, in-flight refactor 2 | `temporal-journal-monitor` (complete, corpus v4) | — | keep; measure declaration cost per call | First mutating tool lands |
+| Receipt-gated lifecycle claims | boundary | Implemented (reducer only) | `core/receipt_gate.go`, invariant 6 | `evidence-gated-lifecycle` (complete, accepted) | — (deterministic traces) | keep; friction unmeasured | First loop-driven task run |
+| Temporal control-journal monitor | boundary | Implemented | `core/journal.go`, `core/control_monitor.go`, §6 | `temporal-journal-monitor` (complete, corpus v4) | — (deterministic traces) | keep; friction unmeasured | First loop-driven task run |
+| Effect declarations | boundary | Implemented | `core/effect.go`, in-flight refactor 2 | `temporal-journal-monitor` (complete, corpus v4) | — | keep; measure declaration cost per call | First mutating tool lands |
 | Externalized task state | boundary | Target | `TaskSnapshot` | `verified-external-task-state` (draft) | — | keep; measure friction | Spec reaches `ready` |
-| Context provenance and freshness | boundary | Target (contract defined) | `internal/core/context_packet.go` | Fleet CPG benchmarks (complete) | — | keep | First packet producer lands |
+| Context provenance and freshness | boundary | Target (contract defined) | `core/context_packet.go` | Fleet CPG benchmarks (complete) | — | keep | First packet producer lands |
 | Protected-spine compaction | boundary (spine) + aid (summary) | Target | §7 | `protected-spine-compaction` (draft) | — | Spine: keep. Summary content: ablate | Spec reaches `ready` |
 | Structured verifier feedback | aid | Target | §11 | `structured-verifier-feedback` (draft) | — | undecided; off by default until evidence | Spec run, then every supported-model change |
 | Pre-materialized context packets | aid | Target | `ContextPacket` | — | — | Offered and lazily loaded, never forced into the prompt; needs an ablation spec | First packet producer lands |

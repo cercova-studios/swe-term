@@ -17,7 +17,7 @@ import (
 // corpus transitively. This test fails closed when a pinned file changes
 // without a new corpus revision, lock, and manifest digest.
 func TestFrozenExperimentCorpusMatchesLock(t *testing.T) {
-	repoRoot := filepath.Join("..", "..")
+	repoRoot := filepath.Join("..")
 	for _, id := range []string{"evidence-gated-lifecycle", "temporal-journal-monitor"} {
 		t.Run(id, func(t *testing.T) {
 			lockPath := filepath.Join(repoRoot, "experiments", "specs", id, "fixtures", "executable-corpus.sha256")

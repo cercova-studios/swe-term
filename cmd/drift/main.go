@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	modulePrefix = "swe-term"
+	modulePrefix = "github.com/cercova-studios/swe-term"
 	// One baseline, one path. Add a flag when a second one exists.
 	baselinePath = "cmd/drift/baseline.json"
 )
@@ -182,7 +182,7 @@ func collect(root string) ([]signal, error) {
 	return []signal{
 		{
 			Name: "internal_exported_decls", Value: float64(exported),
-			Note: "exported names reachable from outside their package in internal/; growth is future compatibility obligation (ARCHITECTURE.md §3)",
+			Note: "exported names reachable from outside their package in internal/, core/, and agent/; growth is future compatibility obligation (ARCHITECTURE.md §3)",
 		},
 		{
 			Name: "direct_dependencies", Value: float64(deps),
@@ -190,7 +190,7 @@ func collect(root string) ([]signal, error) {
 		},
 		{
 			Name: "max_package_fan_in", Value: float64(fanIn),
-			Note: fmt.Sprintf("most-depended-upon internal package is %s; a rising hub means coupling is concentrating", hub),
+			Note: fmt.Sprintf("most-depended-upon package is %s; a rising hub means coupling is concentrating", hub),
 		},
 		{
 			Name: "debt_markers", Value: float64(markers),
@@ -279,16 +279,29 @@ func walkGo(root string) (sourceLines, testLines, exported, markers int, err err
 			}
 		}
 
-		// Exported surface is counted for non-test files under internal/ only:
-		// cmd/ binaries have no importers, and test files are not surface.
+		// Exported surface is the compatibility obligation: internal/ plus the
+		// public contract packages. cmd/ binaries have no importers, and test
+		// files are not surface.
 		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil || isTest || !strings.HasPrefix(rel, "internal"+string(filepath.Separator)) {
+		if relErr != nil || isTest || !countsAsSurface(rel) {
 			return nil
 		}
 		exported += countExported(file)
 		return nil
 	})
 	return sourceLines, testLines, exported, markers, err
+}
+
+// countsAsSurface reports whether a repository-relative path is part of the
+// compatibility surface the export signal watches.
+func countsAsSurface(rel string) bool {
+	sep := string(filepath.Separator)
+	for _, dir := range []string{"internal", "core", "agent"} {
+		if rel == dir || strings.HasPrefix(rel, dir+sep) {
+			return true
+		}
+	}
+	return false
 }
 
 // countExported counts exported top-level names. Methods count only when
@@ -372,8 +385,8 @@ func directDependencies(root string) (int, error) {
 	return count, nil
 }
 
-// maxPackageFanIn reports how many internal packages import the single
-// most-depended-upon internal package. Direct imports, not transitive:
+// maxPackageFanIn reports how many module packages import the single
+// most-depended-upon module package. Direct imports, not transitive:
 // transitive fan-in is dominated by whatever the binary wires together and
 // says little about where coupling is concentrating.
 func maxPackageFanIn(root string) (int, string, error) {

@@ -8,7 +8,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	"swe-term/internal/core"
+	"github.com/cercova-studios/swe-term/core"
 )
 
 // scriptedProvider emits an exact event sequence so the decorator can be
