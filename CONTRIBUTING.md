@@ -62,6 +62,20 @@ Bookmark the immutable commit (`@-` after `jj commit`), not the empty working co
 
 History surgery stays native jj: `describe`, `new`, `squash`, `edit`, `undo`. Do not wrap those in just recipes.
 
+## Go complexity feedback
+
+Run `just go-complexity` from the workspace while editing Go. Put
+`archgraph-mcp` on `PATH` or set `ARCHGRAPH_BIN` to the full path of your local
+ArchGraph executable. If you use the ArchGraph MCP server, use that same
+executable. The report compares the current `jj diff` and shows
+cyclomatic complexity, cognitive complexity, and nesting before and after each
+changed declaration. Added and removed declarations show `-` for the absent
+side. The location refers to the current file, or the old file for a removal.
+
+Run `just go-complexity 0` for all rows. Score increases are advisory. An error
+means the report could not be produced. The command creates throwaway snapshots
+of changed Go files for ArchGraph and uses the usual Jujutsu working-copy snapshot.
+
 ## Research and experiment records
 
 When research or an experiment produces a finding, add it with citations to the

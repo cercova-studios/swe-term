@@ -296,6 +296,9 @@ These are non-negotiable and require mechanical enforcement or tests:
   name the change that caused it and why the new level is accepted; the record
   lives in the wiki's
   [research and experiments summary](https://github.com/cercova-studios/swe-term/wiki/Research-and-Experiments-Summary).
+- During Go edits, `just go-complexity` uses ArchGraph to score named Go
+  declarations on both sides of the current Jujutsu diff. The report is
+  advisory and runs on demand. See [Go complexity feedback](CONTRIBUTING.md#go-complexity-feedback).
 - Every harness mechanism has a row in
   [`docs/core/MECHANISM_LEDGER.md`](docs/core/MECHANISM_LEDGER.md). A cognitive
   aid needs a `mechanism-hypothesis` ablation before it ships by default and is

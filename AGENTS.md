@@ -116,6 +116,11 @@ SELF-REVIEW BEFORE PRESENTING
 Review your own diff for over-engineering before you present it as done. Not
 after the user objects — before.
 
+While editing Go, run `just go-complexity` after a coherent edit and revisit the
+largest increases before review. Use the scores as advisory feedback alongside
+tests and source review. If ArchGraph is unavailable, report that gap and
+continue with the usual checks. See [setup and output](CONTRIBUTING.md#go-complexity-feedback).
+
 All agents must run the `ponytail-review` skill against the code just added.
 It is scoped to complexity only. Correctness, security, and performance belong
 to the [`swe-term-code-review`](.agents/skills/swe-term-code-review/SKILL.md)
