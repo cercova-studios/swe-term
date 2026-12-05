@@ -80,6 +80,10 @@ drift-strict:
 drift-accept:
     go run ./cmd/drift -update
 
+# Report ArchGraph scores for Go functions changed in the current jj diff.
+go-complexity limit="30":
+    go run ./cmd/go-complexity -limit {{quote(limit)}}
+
 # Render .agents/agents/*.md into Claude Code, Codex, OpenCode and Copilot CLI agent files.
 agents:
     python3 scripts/agents.py
