@@ -34,12 +34,13 @@ type Invocation struct {
 type ToolOutcome string
 
 const (
-	ToolOutcomeOK        ToolOutcome = "ok"
-	ToolOutcomeTruncated ToolOutcome = "truncated"
-	ToolOutcomeTimeout   ToolOutcome = "timeout"
-	ToolOutcomeCancelled ToolOutcome = "cancelled"
-	ToolOutcomeDenied    ToolOutcome = "denied"
-	ToolOutcomeFailed    ToolOutcome = "failed"
+	ToolOutcomeOK          ToolOutcome = "ok"
+	ToolOutcomeTruncated   ToolOutcome = "truncated"
+	ToolOutcomeTimeout     ToolOutcome = "timeout"
+	ToolOutcomeCancelled   ToolOutcome = "cancelled"
+	ToolOutcomeDenied      ToolOutcome = "denied"
+	ToolOutcomeFailed      ToolOutcome = "failed"
+	ToolOutcomeInterrupted ToolOutcome = "interrupted"
 )
 
 // ArtifactHandle points at the full, un-truncated payload behind a truncated
@@ -71,7 +72,7 @@ type ToolResult struct {
 // to the full payload.
 func (result ToolResult) Valid() bool {
 	switch result.Outcome {
-	case ToolOutcomeOK, ToolOutcomeTimeout, ToolOutcomeCancelled, ToolOutcomeDenied, ToolOutcomeFailed:
+	case ToolOutcomeOK, ToolOutcomeTimeout, ToolOutcomeCancelled, ToolOutcomeDenied, ToolOutcomeFailed, ToolOutcomeInterrupted:
 		return true
 	case ToolOutcomeTruncated:
 		return len(result.TruncatedFields) > 0 && result.Artifact != nil && result.Artifact.Valid()

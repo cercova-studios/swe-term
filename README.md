@@ -11,10 +11,49 @@ just run "Explain this error message"    # OpenAI; requires OPENAI_API_KEY
 just run --reasoning high "Explain this algorithm"
 ```
 
-Use `/config`, `/help`, and `/quit` in the TUI. Each turn sends one provider request.
+Use `/config`, `/help`, and `/quit` in the TUI. Ordinary chat sends one request per turn.
 The [architecture contract](ARCHITECTURE.md) describes interfaces and operating
 invariants. [Distiller](extensions/distiller/README.md) separately extracts articles
 and converts HTML or born-digital PDFs into ebooks.
+
+## Run an Astra agent
+
+Set `OPENAI_API_KEY` and start local Podman (on macOS, `podman machine start`
+for an existing VM). Provision the image once with `podman pull docker.io/library/python:3.12-slim`.
+
+```sh
+go build -o st .
+./st --agent
+./st --agent --trace "astra-$(date +%s).jsonl"
+./st --agent --turns 3 "Use Python to verify that the first 10 odd numbers sum to 100."
+```
+
+`--agent` selects `gpt-6.3-astra` with high reasoning and authorizes automatic
+commands in an offline Linux container with Python 3 and an empty `/work`.
+The shell has no checkout mount. Prompts and tool results go to OpenAI.
+Use synthetic inputs and keep secrets out of commands. One-shot mode writes
+requested actions, outcomes and usage to stderr and the final answer to stdout.
+
+Choose effort with `--reasoning` (low, medium, high, xhigh or max). Each prompt
+allows eight model calls by default (`--turns` accepts 1–64). Each call allows
+4,096 output tokens. The last call must answer. API spend depends on usage.
+
+Files persist between prompts. Esc interrupts a turn. Cancelling a running
+command, exceeding 30 seconds or exceeding 1 MiB of output resets the sandbox
+and loses its files. The model can page through output past the first 4 KiB
+with `read_output`. The container expires after one hour. Exit removes
+the container, temporary journal and saved outputs.
+
+Use `--trace PATH` to keep a private JSONL file after exit. Choose a new path
+for each session. Follow it with `tail -f PATH` in another terminal. Each prompt
+starts at zero milliseconds. Subtract adjacent `elapsed_ms` values within that
+prompt to time a step. A `requested` event records the model's choice. Only
+`result` reports a tool outcome. A turn limit can prevent execution.
+
+The trace includes token counts and estimated USD cost for reported model
+steps (`null` means unknown). It excludes prompts, arguments, output and error
+text. A prompt without a terminal event is incomplete. Use the trace for
+diagnostics only. It cannot restore files or resume the session.
 
 ## Setup
 

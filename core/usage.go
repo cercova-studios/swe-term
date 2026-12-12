@@ -53,10 +53,17 @@ func (t *UsageTotals) Add(u Usage) {
 
 type Response struct {
 	Text  string
+	Call  *ToolCall
 	Usage Usage
 }
 
 func CollectResponse(ch <-chan StreamEvent) (Response, error) {
+	return ObserveResponse(ch, nil)
+}
+
+// ObserveResponse drains the stream and returns only the final answer. Progress
+// and intermediate model text are available to the caller while the loop runs.
+func ObserveResponse(ch <-chan StreamEvent, emit func(StreamEvent)) (Response, error) {
 	var response Response
 	var b strings.Builder
 	completed := false
@@ -65,26 +72,32 @@ func CollectResponse(ch <-chan StreamEvent) (Response, error) {
 		if firstErr != nil {
 			continue
 		}
-		switch ev.Kind {
-		case EventText:
-			if completed {
-				firstErr = fmt.Errorf("provider stream: text after completion")
-				continue
+		if completed && ev.Kind != EventError {
+			firstErr = fmt.Errorf("provider stream: %s after completion", ev.Kind)
+			if ev.Kind == EventComplete {
+				firstErr = fmt.Errorf("provider stream: duplicate completion")
 			}
+			continue
+		}
+		switch ev.Kind {
+		case EventStep:
+			b.Reset()
+		case EventText:
 			b.WriteString(ev.Text)
 		case EventComplete:
-			if completed {
-				firstErr = fmt.Errorf("provider stream: duplicate completion")
-				continue
-			}
 			completed = true
 			response.Usage = ev.Usage
+			response.Call = ev.Call
+			continue
 		case EventError:
-			if ev.Err != nil {
-				firstErr = ev.Err
-				continue
+			firstErr = ev.Err
+			if firstErr == nil {
+				firstErr = fmt.Errorf("provider stream: error without details")
 			}
-			firstErr = fmt.Errorf("provider stream: error without details")
+			continue
+		}
+		if emit != nil {
+			emit(ev)
 		}
 	}
 	response.Text = b.String()

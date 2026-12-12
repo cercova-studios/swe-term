@@ -19,10 +19,13 @@ type modelPricing struct {
 	long  tokenRates
 }
 
-// Rates are standard USD per million tokens from OpenAI's API pricing table,
-// verified 2026-08-23: https://developers.openai.com/api/docs/pricing
-// Requests with more than 272K input tokens use the long-context rates.
+// Standard USD per million tokens, including the 30-minute cache write rate.
+// https://developers.openai.com/api/docs/pricing
+// Only the short-context Astra rates are configured. Leave larger estimates unknown.
 var modelPrices = map[string]modelPricing{
+	"gpt-6.3-astra": {
+		short: tokenRates{input: 8, output: 40, cacheRead: 0.40, cacheWrite: 10},
+	},
 	"gpt-5.6": {
 		short: tokenRates{input: 4.00, output: 20.00, cacheRead: 0.40, cacheWrite: 5.00},
 		long:  tokenRates{input: 8.00, output: 30.00, cacheRead: 0.80, cacheWrite: 10.00},
@@ -82,6 +85,9 @@ func costForUsage(model string, usage core.Usage) *float64 {
 	rates := pricing.short
 	inputTokens := usage.InputTokens + usage.CachedInputTokens + usage.CacheWriteTokens
 	if inputTokens > 272_000 {
+		if pricing.long.input == 0 {
+			return nil
+		}
 		rates = pricing.long
 	}
 	usd := (float64(usage.InputTokens)*rates.input +

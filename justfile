@@ -80,6 +80,10 @@ drift-strict:
 drift-accept:
     go run ./cmd/drift -update
 
+# Check the local self-edit fixture, process recovery, and bounded outcomes.
+self-edit-baseline:
+    go test ./agent -run '^Test(LoopSelfEditJourney|SelfEditCrashRecovery|BoundedSelfEditOutcomes)$' -count=1 -v
+
 # Report ArchGraph scores for Go functions changed in the current jj diff.
 go-complexity limit="30":
     go run ./cmd/go-complexity -limit {{quote(limit)}}

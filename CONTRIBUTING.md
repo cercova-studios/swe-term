@@ -76,6 +76,13 @@ Run `just go-complexity 0` for all rows. Score increases are advisory. An error
 means the report could not be produced. The command creates throwaway snapshots
 of changed Go files for ArchGraph and uses the usual Jujutsu working-copy snapshot.
 
+## Go self-edit recovery fixture
+
+Run `just self-edit-baseline` on macOS or Linux. It uses a deterministic
+provider, a temporary copy of a swe-term Go file, and a private tool journal.
+It checks process restart, timeout, and retrieval of truncated output.
+The shell command is a fixed fixture with known effects.
+
 ## Research and experiment records
 
 When research or an experiment produces a finding, add it with citations to the
