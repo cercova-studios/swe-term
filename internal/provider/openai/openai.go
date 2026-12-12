@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -43,20 +44,24 @@ func (p *Provider) Stream(ctx context.Context, req core.StreamRequest) (<-chan c
 		model = p.model
 	}
 
-	params := responses.ResponseNewParams{
-		Input: responses.ResponseNewParamsInputUnion{
-			OfString: openai.String(flattenInput(req.Messages)),
-		},
-		Model: openai.ChatModel(model),
-	}
+	params := responses.ResponseNewParams{Model: openai.ChatModel(model)}
 	if reasoning, ok := reasoningParam(req.Reasoning); ok {
 		params.Reasoning = reasoning
+	}
+	var options []option.RequestOption
+	if len(req.Tools) > 0 {
+		options = append(options, option.WithMaxRetries(0))
+		if err := configureTools(&params, req); err != nil {
+			return nil, err
+		}
+	} else {
+		params.Input.OfString = openai.String(flattenInput(req.Messages))
 	}
 
 	ch := make(chan core.StreamEvent, 64)
 	go func() {
 		defer close(ch)
-		stream := p.client.Responses.NewStreaming(ctx, params)
+		stream := p.client.Responses.NewStreaming(ctx, params, options...)
 		defer stream.Close()
 
 		send := func(ev core.StreamEvent) bool {
@@ -85,7 +90,12 @@ func (p *Provider) Stream(ctx context.Context, req core.StreamRequest) (<-chan c
 					return
 				}
 			case responses.ResponseCompletedEvent:
-				if !send(core.StreamEvent{Kind: core.EventComplete, Usage: usageFromResponse(v.Response, model)}) {
+				call, err := completedCall(v.Response)
+				if err != nil {
+					send(core.StreamEvent{Kind: core.EventError, Err: err})
+					return
+				}
+				if !send(core.StreamEvent{Kind: core.EventComplete, Call: call, Usage: usageFromResponse(v.Response, model)}) {
 					return
 				}
 			case responses.ResponseIncompleteEvent:
@@ -112,6 +122,58 @@ func (p *Provider) Stream(ctx context.Context, req core.StreamRequest) (<-chan c
 		}
 	}()
 	return ch, nil
+}
+
+func configureTools(params *responses.ResponseNewParams, req core.StreamRequest) error {
+	params.ParallelToolCalls = openai.Bool(false)
+	params.MaxOutputTokens = openai.Int(4096)
+	for _, tool := range req.Tools {
+		var schema map[string]any
+		if err := json.Unmarshal(tool.Schema, &schema); err != nil {
+			return err
+		}
+		def := responses.ToolParamOfFunction(tool.Name, schema, true)
+		def.OfFunction.Description = openai.String(tool.Description)
+		params.Tools = append(params.Tools, def)
+	}
+	var items responses.ResponseInputParam
+	last := req.Messages[len(req.Messages)-1]
+	if last.Role == core.RoleTool {
+		if len(req.Messages) < 2 || last.Result == nil {
+			return fmt.Errorf("missing tool exchange")
+		}
+		call := req.Messages[len(req.Messages)-2].Call
+		if call == nil || call.ID != last.CallID || call.Continuation == "" {
+			return fmt.Errorf("invalid tool continuation")
+		}
+		params.PreviousResponseID = openai.String(call.Continuation)
+		body, err := json.Marshal(last.Result)
+		if err != nil {
+			return err
+		}
+		items = append(items, responses.ResponseInputItemParamOfFunctionCallOutput(last.CallID, string(body)))
+	} else {
+		for _, m := range req.Messages {
+			items = append(items, responses.ResponseInputItemParamOfMessage(m.Content, responses.EasyInputMessageRole(m.Role)))
+		}
+	}
+	params.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: items}
+	return nil
+}
+
+func completedCall(response responses.Response) (*core.ToolCall, error) {
+	var call *core.ToolCall
+	for _, item := range response.Output {
+		if item.Type != "function_call" {
+			continue
+		}
+		if call != nil || response.ID == "" || item.Status != "" && item.Status != "completed" {
+			return nil, fmt.Errorf("openai: expected a single complete tool call")
+		}
+		fn := item.AsFunctionCall()
+		call = &core.ToolCall{ID: fn.CallID, Name: fn.Name, Args: json.RawMessage(fn.Arguments), Continuation: response.ID}
+	}
+	return call, nil
 }
 
 func (p *Provider) Models(ctx context.Context) ([]core.Model, error) {

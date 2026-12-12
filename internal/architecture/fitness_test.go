@@ -75,7 +75,6 @@ func rules() []rule {
 	core := modulePrefix + "/core"
 	agent := modulePrefix + "/agent"
 	tui := modulePrefix + "/internal/tui"
-	config := modulePrefix + "/internal/config"
 	providers := modulePrefix + "/internal/provider"
 	experimentctl := modulePrefix + "/cmd/experimentctl"
 	drift := modulePrefix + "/cmd/drift"
@@ -99,10 +98,10 @@ func rules() []rule {
 		},
 		{
 			Name:     "agent_does_not_import_the_product",
-			Contract: "ARCHITECTURE.md §9: Go imports core; agent excludes product packages",
+			Contract: "ARCHITECTURE.md §9: agent imports only core and the standard library",
 			Subject:  exactly(agent),
 			Forbidden: func(_, dep string) bool {
-				return under(tui)(dep) || under(config)(dep) || under(providers)(dep)
+				return isThirdParty(dep) || (isInternal(dep) && dep != core)
 			},
 			Because: "the kernel is the importable surface; a TUI, config, or provider " +
 				"import would force every embedder to take the product",

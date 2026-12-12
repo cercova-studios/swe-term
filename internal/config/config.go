@@ -27,6 +27,9 @@ type Config struct {
 }
 
 type Result struct {
+	TracePath   string
+	Agent       bool
+	Turns       int
 	Config      Config
 	Query       string
 	Help        bool
@@ -62,6 +65,9 @@ With a query, runs one shot and exits. With no query, opens a TUI
 (/config, /help, /quit).
 
 Flags:
+  --agent              Run GPT-6.3 Astra with an offline disposable Podman shell
+  --trace path         Write agent timings, outcomes and usage to a new JSONL file
+  --turns int          Maximum model calls per agent prompt (default 8)
   --provider string    provider id (openai, mock)
   --model string       model id
   --reasoning string   reasoning effort (none, minimal, low, medium, high, xhigh, max)
@@ -175,10 +181,32 @@ func load(home, cwd string, args []string) (Result, error) {
 		cfg.Reasoning = flags.reasoning
 	}
 
+	if flags.tracePath != "" && !flags.agent {
+		return Result{}, errors.New("--trace requires --agent")
+	}
+	if flags.agent {
+		if flags.model != "" && flags.model != "gpt-6.3-astra" || flags.provider != "" && flags.provider != "openai" {
+			return Result{}, errors.New("--agent requires openai and gpt-6.3-astra")
+		}
+		cfg.Provider, cfg.Model = "openai", "gpt-6.3-astra"
+		if flags.reasoning == "" {
+			cfg.Reasoning = "high"
+		}
+		switch strings.ToLower(strings.TrimSpace(cfg.Reasoning)) {
+		case "none", "minimal":
+			return Result{}, errors.New("Astra requires low, medium, high, xhigh or max reasoning")
+		}
+		if flags.turns < 1 || flags.turns > 64 {
+			return Result{}, errors.New("--turns must be between 1 and 64")
+		}
+	}
 	if err := cfg.applyDefaults(); err != nil {
 		return Result{}, err
 	}
 	return Result{
+		Agent:       flags.agent,
+		TracePath:   flags.tracePath,
+		Turns:       flags.turns,
 		Config:      cfg,
 		Query:       query,
 		UserPath:    userPath,
@@ -187,6 +215,9 @@ func load(home, cwd string, args []string) (Result, error) {
 }
 
 type flagValues struct {
+	tracePath  string
+	agent      bool
+	turns      int
 	provider   string
 	model      string
 	reasoning  string
@@ -197,9 +228,10 @@ func parseFlags(args []string) (flagValues, string, bool, error) {
 	var v flagValues
 	fs := flag.NewFlagSet(appName, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, usageText)
-	}
+	fs.Usage = func() { fmt.Fprint(os.Stderr, usageText) }
+	fs.BoolVar(&v.agent, "agent", false, "use a disposable offline shell")
+	fs.StringVar(&v.tracePath, "trace", "", "new agent trace file")
+	fs.IntVar(&v.turns, "turns", 8, "model calls per prompt")
 	fs.StringVar(&v.provider, "provider", "", "provider id")
 	fs.StringVar(&v.model, "model", "", "model id")
 	fs.StringVar(&v.reasoning, "reasoning", "", "reasoning effort")

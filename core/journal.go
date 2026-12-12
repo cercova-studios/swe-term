@@ -29,10 +29,11 @@ type ControlJournal interface {
 // line, appended under a mutex (single writer), flushed and synced before
 // Append returns.
 type FileControlJournal struct {
-	mu   sync.Mutex
-	path string
-	file *os.File
-	last uint64
+	mu     sync.Mutex
+	path   string
+	file   *os.File
+	last   uint64
+	failed error
 }
 
 func NewFileControlJournal(path string) (*FileControlJournal, error) {
@@ -51,6 +52,9 @@ func (journal *FileControlJournal) Append(event ControlEvent) (ControlEvent, err
 	journal.mu.Lock()
 	defer journal.mu.Unlock()
 
+	if journal.failed != nil {
+		return ControlEvent{}, journal.failed
+	}
 	want := journal.last + 1
 	if event.Sequence != 0 && event.Sequence != want {
 		return ControlEvent{}, fmt.Errorf("journal: sequence %d does not match next sequence %d; nothing written", event.Sequence, want)
@@ -62,10 +66,12 @@ func (journal *FileControlJournal) Append(event ControlEvent) (ControlEvent, err
 		return ControlEvent{}, fmt.Errorf("journal: encode event %d: %w", want, err)
 	}
 	if _, err := journal.file.Write(append(line, '\n')); err != nil {
-		return ControlEvent{}, fmt.Errorf("journal: append event %d: %w", want, err)
+		journal.failed = fmt.Errorf("journal: append event %d: %w", want, err)
+		return ControlEvent{}, journal.failed
 	}
 	if err := journal.file.Sync(); err != nil {
-		return ControlEvent{}, fmt.Errorf("journal: sync event %d: %w", want, err)
+		journal.failed = fmt.Errorf("journal: sync event %d: %w", want, err)
+		return ControlEvent{}, journal.failed
 	}
 	journal.last = want
 	return event, nil
@@ -74,6 +80,9 @@ func (journal *FileControlJournal) Append(event ControlEvent) (ControlEvent, err
 func (journal *FileControlJournal) Replay(visit func(ControlEvent) error) error {
 	journal.mu.Lock()
 	defer journal.mu.Unlock()
+	if journal.failed != nil {
+		return journal.failed
+	}
 	return replayControlJournal(journal.path, visit)
 }
 

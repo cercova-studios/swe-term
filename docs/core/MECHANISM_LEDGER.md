@@ -31,6 +31,9 @@ A mechanism without a row does not ship by default.
 
 | Mechanism | Kind | Status | Owner | Evidence | Models | Verdict | Review when |
 |---|---|---|---|---|---|---|---|
+| Bounded tool loop | boundary | Implemented (opt-in CLI and TUI) | `agent/loop.go` | Deterministic edit and OpenAI exchange journeys | GPT-6.3 Astra | keep, measure cost per task | First authorized CLI self-edit |
+| Disposable shell and saved output | boundary | Implemented | `internal/sandbox/` | TestOfflineSession | GPT-6.3 Astra | keep, measure truncation and resets | First workspace adapter |
+| Serial tool recovery | boundary | Implemented (local dispatcher and fixture) | `agent/dispatch.go` | Process-kill and restart journeys | — | keep; live cost unmeasured | First authorized CLI self-edit |
 | Receipt-gated lifecycle claims | boundary | Implemented (reducer only) | `core/receipt_gate.go`, invariant 6 | `evidence-gated-lifecycle` (complete, accepted) | — (deterministic traces) | keep; friction unmeasured | First loop-driven task run |
 | Temporal control-journal monitor | boundary | Implemented | `core/journal.go`, `core/control_monitor.go`, §6 | `temporal-journal-monitor` (complete, corpus v4) | — (deterministic traces) | keep; friction unmeasured | First loop-driven task run |
 | Effect declarations | boundary | Implemented | `core/effect.go`, in-flight refactor 2 | `temporal-journal-monitor` (complete, corpus v4) | — | keep; measure declaration cost per call | First mutating tool lands |
