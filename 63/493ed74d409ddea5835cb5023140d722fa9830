@@ -1,0 +1,20 @@
+.entire/.gitignore
+  h_f55e8856ec8c19 1-5
+.entire/settings.json
+  h_f55e8856ec8c19 1-9
+.github/hooks/entire.json
+  h_f55e8856ec8c19 1-68
+.pi/extensions/entire/index.ts
+  h_f55e8856ec8c19 1-263
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "63493ed74d409ddea5835cb5023140d722fa9830",
+  "prompts": {},
+  "humans": {
+    "h_f55e8856ec8c19": {
+      "author": "Rohit Nair <6954311+rnair98@users.noreply.github.com>"
+    }
+  }
+}
