@@ -35,13 +35,14 @@ Use synthetic inputs and keep secrets out of commands. One-shot mode writes
 requested actions, outcomes and usage to stderr and the final answer to stdout.
 
 Choose effort with `--reasoning` (low, medium, high, xhigh or max). Each prompt
-allows eight model calls by default (`--turns` accepts 1–64). Each call allows
+allows eight model calls by default (`--turns` requires `--agent` and accepts 1–64). Each call allows
 4,096 output tokens. The last call must answer. API spend depends on usage.
 
 Files persist between prompts. Esc interrupts a turn. Cancelling a running
 command, exceeding 30 seconds or exceeding 1 MiB of output resets the sandbox
 and loses its files. The model can page through output past the first 4 KiB
-with `read_output`. The container expires after one hour. Exit removes
+with `read_output`. The container expires after one hour. If it exits,
+the next command starts with an empty workspace. Exit removes
 the container, temporary journal and saved outputs.
 
 Use `--trace PATH` to keep a private JSONL file after exit. Choose a new path

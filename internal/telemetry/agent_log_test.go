@@ -29,7 +29,7 @@ func TestAgentLog(t *testing.T) {
 		{Kind: core.EventText, Text: "secret"},
 		{Kind: core.EventComplete, Call: &tool, Usage: core.Usage{InputTokens: 12, CostUSD: &price, Model: "secret"}},
 	}}
-	agent := agent.Agent{Provider: p, Tools: []core.ToolDefinition{{Name: "shell"}}, MaxTurns: 2, BeginPrompt: log.BeginPrompt,
+	agent := agent.Agent{Provider: p, Tools: []core.ToolDefinition{{Name: "shell", Schema: json.RawMessage(`{"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false}`)}}, MaxTurns: 2, BeginPrompt: log.BeginPrompt,
 		Dispatch: func(context.Context, core.ToolCall) (core.ToolResult, error) {
 			p.events = []core.StreamEvent{{Kind: core.EventText, Text: "secret answer"}, {Kind: core.EventComplete}}
 			return core.ToolResult{Outcome: core.ToolOutcomeOK, Output: "secret"}, nil

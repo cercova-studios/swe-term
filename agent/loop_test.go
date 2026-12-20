@@ -111,7 +111,7 @@ func TestLoopStopsBeforeUnsafeDispatch(t *testing.T) {
 			provider := fixtureProvider(func(core.StreamRequest) ([]core.StreamEvent, error) { return test.events, nil })
 			request := core.StreamRequest{
 				Messages: []core.Message{{Role: core.RoleUser, Content: "inspect"}},
-				Tools:    []core.ToolDefinition{{Name: allowed.Name}},
+				Tools:    []core.ToolDefinition{{Name: allowed.Name, Schema: json.RawMessage(`{"type":"object","additionalProperties":false}`)}},
 			}
 			_, _, err := RunLoop(t.Context(), provider, request, test.maxTurns, func(context.Context, core.ToolCall) (core.ToolResult, error) {
 				calls++
@@ -136,7 +136,7 @@ func TestLoopDoesNotDispatchAfterCancellation(t *testing.T) {
 	})
 	request := core.StreamRequest{
 		Messages: []core.Message{{Role: core.RoleUser, Content: "inspect"}},
-		Tools:    []core.ToolDefinition{{Name: "inspect"}},
+		Tools:    []core.ToolDefinition{{Name: "inspect", Schema: json.RawMessage(`{"type":"object","additionalProperties":false}`)}},
 	}
 	dispatched := false
 	_, _, err := RunLoop(ctx, provider, request, 2, func(context.Context, core.ToolCall) (core.ToolResult, error) {

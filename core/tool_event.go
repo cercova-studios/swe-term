@@ -16,20 +16,20 @@ type ToolIntent struct {
 
 // SchemaVersion returns the journal schema for this event kind.
 func (kind ControlEventKind) SchemaVersion() int {
-	if kind == ControlToolStarted || kind == ControlToolFinished {
+	if kind == ControlToolStarted || kind == ControlToolFinished || kind == ControlToolMismatch {
 		return dispatchSchemaVersion
 	}
 	return controlMonitorSchemaVersion
 }
 
 func validControlSchema(event ControlEvent) bool {
-	if event.SchemaVersion != event.Kind.SchemaVersion() {
+	if event.SchemaVersion != event.Kind.SchemaVersion() || (event.Rewritten && event.Kind != ControlToolFinished) {
 		return false
 	}
 	switch event.Kind {
 	case ControlToolStarted:
 		return event.Tool != nil && event.Result == nil
-	case ControlToolFinished:
+	case ControlToolFinished, ControlToolMismatch:
 		return event.Tool == nil && event.Result != nil
 	default:
 		return event.Tool == nil && event.Result == nil
@@ -88,6 +88,12 @@ func finishTool(state *ControlMonitorState, event ControlEvent) ControlDecision 
 	if state.PendingTool.ID == "" || event.Lease != state.PendingTool.ID ||
 		!persistableToolResult(*event.Result) {
 		return RejectedControlDecision(ControlEventInvalid)
+	}
+	if event.Kind == ControlToolMismatch {
+		if event.Result.Outcome != ToolOutcomeFailed || !event.Observed.Valid() || state.Declared.Covers(event.Observed) {
+			return RejectedControlDecision(ControlEventInvalid)
+		}
+		state.CurrentReceipt = VerificationReceipt{}
 	}
 	state.ActiveLease = ""
 	state.Declared = EffectDeclaration{}

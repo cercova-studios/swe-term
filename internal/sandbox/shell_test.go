@@ -18,6 +18,7 @@ func TestOfflineSession(t *testing.T) {
 		t.Skip("set SWE_TEST_PODMAN=1 with the local Python image available")
 	}
 	t.Setenv("SWE_HOST_CANARY", "host-only")
+	t.Setenv("OPENAI_API_KEY", "synthetic-isolation-canary")
 	s, err := Open()
 	if err != nil {
 		t.Fatal(err)
@@ -74,6 +75,7 @@ PY`, host)
 	if got := read(large.Artifact.ID); got.Output != "end\n" {
 		t.Fatal(got)
 	}
+	checkLostOutput(t, s, large.Artifact.ID, read, shell)
 	if got := read("../control.jsonl"); got.Outcome != core.ToolOutcomeDenied {
 		t.Fatal(got)
 	}
@@ -85,5 +87,32 @@ PY`, host)
 	}
 	if got := shell("test ! -e x"); got.Outcome != core.ToolOutcomeOK {
 		t.Fatalf("reset: %+v", got)
+	}
+	if err := s.command(t.Context(), "rm", "--force", s.name).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := shell("echo restarted"); got.Output != "restarted\n" {
+		t.Fatalf("lost container: %+v", got)
+	}
+}
+
+func checkLostOutput(t *testing.T, s *Session, id string, read, shell func(string) core.ToolResult) {
+	t.Helper()
+	if err := os.Remove(s.dir + "/" + id); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(id); got.Outcome != core.ToolOutcomeFailed {
+		t.Fatalf("missing artifact: %+v", got)
+	}
+	if got := shell("cat x"); got.Output != "persisted" {
+		t.Fatalf("blocked after failed read: %+v", got)
+	}
+}
+
+func TestLostArtifactStorage(t *testing.T) {
+	s := &Session{dir: t.TempDir() + "/absent"}
+	got := s.preview(make([]byte, 4097), nil)
+	if got.Outcome != core.ToolOutcomeFailed {
+		t.Fatalf("unsettled save: %+v", got)
 	}
 }

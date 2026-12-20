@@ -75,7 +75,17 @@ func (s *Session) command(ctx context.Context, args ...string) *exec.Cmd {
 
 func (s *Session) start(ctx context.Context) error {
 	if s.running {
-		return nil
+		// The container can exit between commands, including on its own timeout.
+		names, err := s.command(ctx, "ps", "--filter", "name=^"+s.name+"$", "--format", "{{.Names}}").Output()
+		if err != nil {
+			return fmt.Errorf("check sandbox state: %w", err)
+		}
+		if strings.TrimSpace(string(names)) == s.name {
+			return nil
+		}
+		if err := s.stop(); err != nil {
+			return err
+		}
 	}
 	cmd := s.command(ctx, "run", "--name", s.name, "--detach", "--rm", "--pull=never",
 		"--network=none", "--http-proxy=false", "--no-hosts", "--read-only",
@@ -152,11 +162,11 @@ func (s *Session) run(parent context.Context, command string, observe func(core.
 	cmd := s.command(ctx, "exec", s.name, "/bin/sh", "-c", command)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return core.ToolResult{}, err
+		return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: "Cannot open sandbox output."}, nil
 	}
 	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
-		return core.ToolResult{}, err
+		return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: "Cannot start sandbox command."}, nil
 	}
 	if err := observe(core.ObservedEffect{Class: core.EffectClassProcess, Target: "podman", Observation: core.ObservationObserved}); err != nil {
 		cancel()
@@ -177,17 +187,17 @@ func (s *Session) run(parent context.Context, command string, observe func(core.
 			return core.ToolResult{Outcome: core.ToolOutcomeCancelled}, nil
 		}
 		if readErr != nil {
-			return core.ToolResult{}, readErr
+			return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: "Cannot read output. Sandbox reset."}, nil
 		}
 		if len(data) > limit {
 			return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: "Output exceeded 1 MiB. Sandbox reset."}, nil
 		}
 		return core.ToolResult{Outcome: core.ToolOutcomeTimeout, Output: "Sandbox reset."}, nil
 	}
-	return s.preview(data, err)
+	return s.preview(data, err), nil
 }
 
-func (s *Session) preview(data []byte, err error) (core.ToolResult, error) {
+func (s *Session) preview(data []byte, err error) core.ToolResult {
 	result := core.ToolResult{Outcome: core.ToolOutcomeOK}
 	if err != nil {
 		result.Outcome = core.ToolOutcomeFailed
@@ -196,7 +206,7 @@ func (s *Session) preview(data []byte, err error) (core.ToolResult, error) {
 	if len(data) > 4096 {
 		handle, saveErr := s.saveOutput(data)
 		if saveErr != nil {
-			return core.ToolResult{}, saveErr
+			return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: "The command ran but its output could not be saved."}
 		}
 		result.Artifact = handle
 		result.TruncatedFields = []string{"output"}
@@ -206,5 +216,5 @@ func (s *Session) preview(data []byte, err error) (core.ToolResult, error) {
 		data = data[:4096]
 	}
 	result.Output += strings.ToValidUTF8(string(data), "�")
-	return result, nil
+	return result
 }

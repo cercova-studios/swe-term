@@ -88,7 +88,8 @@ func TestSelfEditCrashRecovery(t *testing.T) {
 				}
 				return []core.StreamEvent{{Kind: core.EventText, Text: "recovered"}, {Kind: core.EventComplete}}, nil
 			})
-			response, _, err := RunLoop(t.Context(), provider, request, 1, dispatch)
+			loop := Agent{Provider: provider, MaxTurns: 1, Dispatch: dispatch, Recovery: owner}
+			response, err := recoverWithObserver(t, loop, request, call.ID, test.want)
 			if err != nil || response.Text != "recovered" || providerCalls != 1 {
 				t.Fatalf("response=%+v calls=%d err=%v", response, providerCalls, err)
 			}
@@ -131,6 +132,21 @@ func TestSelfEditCrashRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func recoverWithObserver(t *testing.T, loop Agent, request core.StreamRequest, id string, want core.ToolOutcome) (core.Response, error) {
+	t.Helper()
+	loop.Tools = request.Tools
+	stream, err := loop.Stream(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []core.StreamEvent
+	response, err := core.ObserveResponse(stream, func(e core.StreamEvent) { events = append(events, e) })
+	if len(events) < 2 || events[0].Kind != core.EventStep || !events[0].Recovered || events[0].Call.ID != id || events[1].Kind != core.EventProgress || events[1].Text != string(want) {
+		t.Fatalf("missing recovery events: %+v", events)
+	}
+	return response, err
 }
 
 func killAtBarrier(t *testing.T, dir, mode string) {
@@ -228,7 +244,7 @@ func fixtureCall(mode string) (core.ToolCall, DispatchRequest) {
 func fixtureRequest(call core.ToolCall) core.StreamRequest {
 	return core.StreamRequest{
 		Messages: []core.Message{{Role: core.RoleUser, Content: "Inspect or edit the isolated fixture."}},
-		Tools:    []core.ToolDefinition{{Name: call.Name}},
+		Tools:    []core.ToolDefinition{{Name: call.Name, Schema: json.RawMessage(`{"type":"object","additionalProperties":false}`)}},
 	}
 }
 

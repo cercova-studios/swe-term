@@ -44,7 +44,7 @@ func Dispatch(
 	if err != nil {
 		return core.ToolResult{}, err
 	}
-	state, prior, result, err := loadDispatch(journal, intent.ID)
+	state, prior, result, err := loadDispatch(journal, request.Call)
 	if err != nil {
 		return core.ToolResult{}, err
 	}
@@ -63,19 +63,14 @@ func Dispatch(
 	}
 	if prior.ID != "" {
 		if !prior.RetryRead || prior.Attempt > 1 {
-			return settleTool(record, intent.ID, core.ToolResult{Outcome: core.ToolOutcomeInterrupted})
+			return settleTool(record, request.Call, core.ToolResult{Outcome: core.ToolOutcomeInterrupted})
 		}
 		intent.Attempt = prior.Attempt + 1
 	}
 	if err := admitTool(ctx, request, intent, approve, record); err != nil {
 		return core.ToolResult{}, err
 	}
-	resultValue, err := executeTool(ctx, request, execute, record)
-	if err != nil {
-		// An error after intent leaves recovery to the next owner.
-		return core.ToolResult{}, err
-	}
-	return settleTool(record, intent.ID, resultValue)
+	return executeTool(ctx, request, execute, record)
 }
 
 func identifyDispatch(request DispatchRequest) (DispatchRequest, core.ToolIntent, error) {
@@ -121,35 +116,49 @@ func executeTool(ctx context.Context, request DispatchRequest,
 	execute func(context.Context, core.Invocation, func(core.ObservedEffect) error) (core.ToolResult, error), record func(core.ControlEvent) error,
 ) (core.ToolResult, error) {
 	if ctx.Err() != nil {
-		return core.ToolResult{Outcome: core.ToolOutcomeCancelled}, nil
+		return settleTool(record, request.Call, core.ToolResult{Outcome: core.ToolOutcomeCancelled})
 	}
 	var observationErr error
-	var mismatch bool
+	var mismatch *core.ToolResult
+	var mismatchErr error
 	invocation := core.Invocation{ID: request.Call.ID, Args: bytes.Clone(request.Call.Args), Declared: request.Declared.Clone()}
 	result, err := execute(ctx, invocation, func(effect core.ObservedEffect) error {
 		if observationErr != nil {
 			return observationErr
 		}
 		if !request.Declared.Covers(effect) {
-			mismatch = true
 			observationErr = fmt.Errorf("effect outside approved declaration")
+			// Record and settle atomically, before returning control to the adapter.
+			mismatch = &core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: observationErr.Error()}
+			mismatchErr = record(core.ControlEvent{Kind: core.ControlToolMismatch, Lease: invocation.ID, Observed: effect, Result: mismatch})
 			return observationErr
 		}
 		observationErr = record(core.ControlEvent{Kind: core.ControlEffectObserved, Lease: invocation.ID, Observed: effect})
 		return observationErr
 	})
-	if mismatch {
-		return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: observationErr.Error()}, nil
+	if mismatch != nil {
+		return *mismatch, mismatchErr
 	}
 	if observationErr != nil {
 		return core.ToolResult{}, observationErr
 	}
-	return result, err
+	if err != nil {
+		// Unknown effects require recovery by call ID.
+		return core.ToolResult{}, err
+	}
+	return settleTool(record, request.Call, result)
 }
 
-func settleTool(record func(core.ControlEvent) error, id string, result core.ToolResult) (core.ToolResult, error) {
-	if err := record(core.ControlEvent{Kind: core.ControlToolFinished, Lease: id, Result: &result}); err != nil {
+func settleTool(record func(core.ControlEvent) error, call core.ToolCall, result core.ToolResult) (core.ToolResult, error) {
+	saved := result
+	saved.EffectiveArgs = nil
+	rewritten := len(result.EffectiveArgs) > 0 && string(result.EffectiveArgs) != "null"
+	if err := record(core.ControlEvent{Kind: core.ControlToolFinished, Lease: call.ID, Result: &saved, Rewritten: rewritten}); err != nil {
 		return core.ToolResult{}, err
+	}
+	if rewritten {
+		// Disclose only the arguments that were actually approved.
+		result.EffectiveArgs = bytes.Clone(call.Args)
 	}
 	return result, nil
 }
@@ -168,7 +177,7 @@ func appendControl(journal core.ControlJournal, state *core.ControlMonitorState,
 	return nil
 }
 
-func loadDispatch(journal core.ControlJournal, id string) (core.ControlMonitorState, core.ToolIntent, *core.ToolResult, error) {
+func loadDispatch(journal core.ControlJournal, call core.ToolCall) (core.ControlMonitorState, core.ToolIntent, *core.ToolResult, error) {
 	var state core.ControlMonitorState
 	var prior core.ToolIntent
 	var result *core.ToolResult
@@ -178,13 +187,21 @@ func loadDispatch(journal core.ControlJournal, id string) (core.ControlMonitorSt
 			return fmt.Errorf("invalid journal event %d: %s", event.Sequence, decision.RuleID)
 		}
 		switch {
-		case event.Kind == core.ControlToolStarted && event.Tool.ID == id:
+		case event.Kind == core.ControlToolStarted && event.Tool.ID == call.ID:
 			if result != nil {
 				return fmt.Errorf("journal restarted a settled invocation")
 			}
 			prior = *event.Tool
-		case event.Kind == core.ControlToolFinished && event.Lease == id:
-			result = next.LastEvent.Result
+			_, expected, err := identifyDispatch(DispatchRequest{Call: call, Version: prior.Version, Declared: event.Declared, RetryRead: prior.RetryRead})
+			if err != nil || expected.Fingerprint != prior.Fingerprint {
+				return fmt.Errorf("call does not match the journaled intent")
+			}
+		case (event.Kind == core.ControlToolFinished || event.Kind == core.ControlToolMismatch) && event.Lease == call.ID:
+			saved := *next.LastEvent.Result
+			if event.Rewritten {
+				saved.EffectiveArgs = bytes.Clone(call.Args)
+			}
+			result = &saved
 		}
 		state = next
 		return nil

@@ -103,6 +103,10 @@ func describe(ev core.StreamEvent) entry {
 		e := entry{Event: "complete", Usage: &counts{u.InputTokens, u.CachedInputTokens, u.CacheWriteTokens, u.OutputTokens, u.ReasoningTokens, u.CostUSD}}
 		if ev.Kind == core.EventStep {
 			e.Event = "requested"
+			if ev.Recovered {
+				e.Event = "recovering"
+				e.Usage = nil
+			}
 			if ev.Call != nil && (ev.Call.Name == "shell" || ev.Call.Name == "read_output") {
 				e.Tool = ev.Call.Name
 			}

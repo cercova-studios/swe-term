@@ -82,8 +82,18 @@ limitations.
 
 The TUI and one-shot CLI use the same stream contract. Ordinary chat sends
 one request per turn. With [`--agent`](main.go), [the Go loop](agent/loop.go)
-streams text and reports each tool request and outcome. Only a completed,
-validated single call can reach dispatch. The final model call must answer.
+streams text and reports each tool request and outcome. A new call requires
+a completed provider response, a unique tool name in the catalog and
+[validated arguments](agent/arguments.go). The local catalog accepts flat
+objects with named string and integer fields, required keys and integer
+minimums. The validator rejects extra or duplicate arguments and unsupported
+schema keywords. The final model call must answer.
+
+The [recovery fixture](agent/dispatch_crash_test.go) explicitly supplies
+the dispatch journal. Recovery requires a matching recorded intent and
+reports the request and outcome without charging another model turn.
+Ordinary chat history cannot authorize recovery. The disposable CLI session
+does not offer resume.
 Optional OTLP tracing wraps the inner provider once per model call.
 With `--agent --trace PATH`, the CLI creates a new mode-0600 JSONL file before
 opening the sandbox. [AgentLog](internal/telemetry/agent_log.go) observes
@@ -207,7 +217,11 @@ may refine their representation without weakening Sections 6 or 10.
   future tool manifest declares a replay policy. The local dispatcher already
   enforces the journaled replay rules for the harness-owned fixture. The host
   assigns one private session journal per isolated workspace and supplies the
-  persisted request when resuming. Approval, confinement, effect observation
+  persisted request when resuming. A version 2 `tool_effect_mismatch`
+  records the unexpected effect, invalidates the current receipt and
+  settles the call as failed in one event. A rewritten result stores only
+  a rewrite flag for the arguments. Redelivery reconstructs them from
+  the matching, fingerprinted request. Approval, confinement, effect observation
   and output sanitization are trusted adapter responsibilities.
 - **Analyzer/enrichment adapters — target.** Add pre-model context with explicit
   source, version, scope completeness, and freshness. The Fleet CPG engine is

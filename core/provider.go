@@ -62,9 +62,10 @@ const (
 )
 
 type StreamEvent struct {
-	Kind EventKind
-	Text string
-	Err  error
+	Recovered bool // A replayed step incurs no new provider usage.
+	Kind      EventKind
+	Text      string
+	Err       error
 	// Call is set on EventComplete when the provider requests a tool action.
 	Call  *ToolCall
 	Usage Usage

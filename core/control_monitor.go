@@ -39,6 +39,7 @@ const (
 	ControlCancelled        ControlEventKind = "cancelled"
 	ControlToolStarted      ControlEventKind = "tool_started"
 	ControlToolFinished     ControlEventKind = "tool_finished"
+	ControlToolMismatch     ControlEventKind = "tool_effect_mismatch"
 )
 
 const (
@@ -64,6 +65,7 @@ type ControlEvent struct {
 	Claim         LifecycleClaim
 	Tool          *ToolIntent `json:",omitempty"`
 	Result        *ToolResult `json:",omitempty"`
+	Rewritten     bool        `json:",omitempty"`
 }
 
 // ControlMonitorState is a deliberately bounded in-memory monitor. The durable
@@ -137,7 +139,7 @@ func ApplyControlEvent(state ControlMonitorState, event ControlEvent) (ControlMo
 	switch event.Kind {
 	case ControlToolStarted:
 		decision = startTool(&next, event)
-	case ControlToolFinished:
+	case ControlToolFinished, ControlToolMismatch:
 		decision = finishTool(&next, event)
 	case ControlSetReceiptTarget:
 		if event.Obligation == "" || !event.Identity.Valid() {
@@ -276,6 +278,7 @@ func controlEventsEqual(left, right ControlEvent) bool {
 		left.Lease == right.Lease &&
 		left.Declared.Equal(right.Declared) &&
 		left.Observed == right.Observed &&
+		left.Rewritten == right.Rewritten &&
 		left.Obligation == right.Obligation &&
 		left.Identity.Equal(right.Identity) &&
 		left.Receipt == right.Receipt &&

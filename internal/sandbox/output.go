@@ -46,16 +46,19 @@ func (s *Session) readOutput(ctx context.Context, call core.ToolCall) (core.Tool
 	req := agent.DispatchRequest{Call: call, Version: "1", RetryRead: true, Declared: core.EffectDeclaration{
 		Reads: []core.PathEffect{{Path: handle.URI}}, Observation: core.ObservationObserved}}
 	return agent.Dispatch(ctx, s.journal, req, func(ctx context.Context, _ agent.DispatchRequest) error { return ctx.Err() },
-		func(_ context.Context, _ core.Invocation, observe func(core.ObservedEffect) error) (core.ToolResult, error) {
+		func(ctx context.Context, _ core.Invocation, observe func(core.ObservedEffect) error) (core.ToolResult, error) {
 			data, err := os.ReadFile(filepath.Join(s.dir, handle.ID))
-			if err != nil {
-				return core.ToolResult{}, err
-			}
 			if err := observe(core.ObservedEffect{Class: core.EffectClassRead, Target: handle.URI, Observation: core.ObservationObserved}); err != nil {
 				return core.ToolResult{}, err
 			}
+			if ctx.Err() != nil {
+				return core.ToolResult{Outcome: core.ToolOutcomeCancelled}, nil
+			}
+			if err != nil {
+				return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: "Saved output unavailable."}, nil
+			}
 			if fmt.Sprintf("%x", sha256.Sum256(data)) != handle.SHA256 {
-				return core.ToolResult{}, fmt.Errorf("saved output changed")
+				return core.ToolResult{Outcome: core.ToolOutcomeFailed, Output: "Saved output changed."}, nil
 			}
 			end := min(args.Offset+4096, len(data))
 			return core.ToolResult{Outcome: core.ToolOutcomeOK, Output: strings.ToValidUTF8(string(data[args.Offset:end]), "�"), Artifact: &handle}, nil

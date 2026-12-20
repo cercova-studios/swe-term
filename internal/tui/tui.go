@@ -186,6 +186,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch msg.ev.Kind {
 		case core.EventStep:
+			if msg.ev.Recovered {
+				m.append("recovering", msg.ev.Call.Display())
+				break
+			}
 			m.sessionUsage.Add(msg.ev.Usage)
 			m.lastUsage = msg.ev.Usage
 			if m.streamRaw != "" {

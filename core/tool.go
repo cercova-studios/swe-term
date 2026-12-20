@@ -29,7 +29,7 @@ type Invocation struct {
 }
 
 // ToolOutcome is the closed result vocabulary. Truncation, timeout,
-// cancellation, denial, and failure are distinct states and are never
+// cancellation, denial, interruption, and failure are distinct states and are never
 // flattened into successful text output (invariant 9).
 type ToolOutcome string
 

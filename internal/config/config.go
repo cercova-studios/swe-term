@@ -181,9 +181,6 @@ func load(home, cwd string, args []string) (Result, error) {
 		cfg.Reasoning = flags.reasoning
 	}
 
-	if flags.tracePath != "" && !flags.agent {
-		return Result{}, errors.New("--trace requires --agent")
-	}
 	if flags.agent {
 		if flags.model != "" && flags.model != "gpt-6.3-astra" || flags.provider != "" && flags.provider != "openai" {
 			return Result{}, errors.New("--agent requires openai and gpt-6.3-astra")
@@ -241,6 +238,17 @@ func parseFlags(args []string) (flagValues, string, bool, error) {
 			return v, "", true, nil
 		}
 		return v, "", false, err
+	}
+	if !v.agent {
+		var err error
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "turns" || f.Name == "trace" {
+				err = fmt.Errorf("--%s requires --agent", f.Name)
+			}
+		})
+		if err != nil {
+			return v, "", false, err
+		}
 	}
 	return v, strings.Join(fs.Args(), " "), false, nil
 }

@@ -13,7 +13,7 @@ import (
 // RunLoop drives a bounded session. dispatch owns authorization, confinement,
 // and journaling. The loop supplies the model request and waits for its result.
 func RunLoop(ctx context.Context, provider core.Provider, request core.StreamRequest, maxTurns int, dispatch func(context.Context, core.ToolCall) (core.ToolResult, error)) (core.Response, core.UsageTotals, error) {
-	return runLoop(ctx, provider, request, maxTurns, dispatch, nil)
+	return (Agent{Provider: provider, MaxTurns: maxTurns, Dispatch: dispatch}).runLoop(ctx, request, nil)
 }
 
 // Agent runs a bounded loop per prompt. The inner provider owns per-call telemetry.
@@ -22,6 +22,9 @@ type Agent struct {
 	Tools    []core.ToolDefinition
 	MaxTurns int
 	Dispatch func(context.Context, core.ToolCall) (core.ToolResult, error)
+	// Recovery must be the same journal used by Dispatch. Leave nil for
+	// sessions without trusted checkpoints, including disposable shells.
+	Recovery *ToolJournal
 	// BeginPrompt returns a synchronous observer for this prompt's events.
 	BeginPrompt func(context.Context, core.StreamRequest) func(core.StreamEvent)
 }
@@ -44,7 +47,7 @@ func (a Agent) Stream(ctx context.Context, request core.StreamRequest) (<-chan c
 			case <-ctx.Done():
 			}
 		}
-		response, _, err := runLoop(ctx, a.Provider, request, a.MaxTurns, a.Dispatch, emit)
+		response, _, err := a.runLoop(ctx, request, emit)
 		if err != nil {
 			emit(core.StreamEvent{Kind: core.EventError, Err: err})
 			return
@@ -54,21 +57,25 @@ func (a Agent) Stream(ctx context.Context, request core.StreamRequest) (<-chan c
 	return out, nil
 }
 
-func runLoop(ctx context.Context, provider core.Provider, request core.StreamRequest, maxTurns int, dispatch func(context.Context, core.ToolCall) (core.ToolResult, error), emit func(core.StreamEvent)) (core.Response, core.UsageTotals, error) {
+func (a Agent) runLoop(ctx context.Context, request core.StreamRequest, emit func(core.StreamEvent)) (core.Response, core.UsageTotals, error) {
 	var usage core.UsageTotals
-	if maxTurns < 1 || dispatch == nil {
+	if a.MaxTurns < 1 || a.Dispatch == nil {
 		return core.Response{}, usage, fmt.Errorf("agent loop requires a positive turn limit and a dispatcher")
 	}
 	request.Messages = slices.Clone(request.Messages)
-	seen := make(map[string]struct{})
-	if err := resumeTool(ctx, &request, seen, dispatch); err != nil {
+	catalog, err := compileCatalog(request.Tools)
+	if err != nil {
 		return core.Response{}, usage, err
 	}
-	for range maxTurns {
+	calls := callGuard{catalog: catalog, seen: make(map[string]bool)}
+	if err := a.resumeTool(ctx, &request, calls, emit); err != nil {
+		return core.Response{}, usage, err
+	}
+	for range a.MaxTurns {
 		if err := ctx.Err(); err != nil {
 			return core.Response{}, usage, err
 		}
-		stream, err := provider.Stream(ctx, request)
+		stream, err := a.Provider.Stream(ctx, request)
 		if err != nil {
 			return core.Response{}, usage, err
 		}
@@ -87,18 +94,16 @@ func runLoop(ctx context.Context, provider core.Provider, request core.StreamReq
 			return response, usage, nil
 		}
 		call := *response.Call
-		if err := checkCall(call, request.Tools, seen); err != nil {
+		call.Args = bytes.Clone(call.Args)
+		if err := calls.admit(call); err != nil {
 			return core.Response{}, usage, err
 		}
-		if emit != nil {
-			emit(core.StreamEvent{Kind: core.EventStep, Usage: response.Usage, Call: &call})
-		}
+		emitRequest(emit, call, response.Usage, false)
 		// Do not start an action when the budget cannot accommodate its reply.
-		if usage.Turns == int64(maxTurns) {
+		if usage.Turns == int64(a.MaxTurns) {
 			break
 		}
-		seen[call.ID] = struct{}{}
-		reply, err := toolReply(ctx, call, dispatch)
+		reply, err := toolReply(ctx, call, a.Dispatch, emit)
 		if err != nil {
 			return core.Response{}, usage, err
 		}
@@ -106,17 +111,20 @@ func runLoop(ctx context.Context, provider core.Provider, request core.StreamReq
 			core.Message{Role: core.RoleAssistant, Content: response.Text, Call: response.Call},
 			reply,
 		)
-		if emit != nil {
-			emit(core.StreamEvent{Kind: core.EventProgress, Text: string(reply.Result.Outcome)})
-		}
 	}
-	return core.Response{}, usage, fmt.Errorf("agent loop reached its %d-turn limit", maxTurns)
+	return core.Response{}, usage, fmt.Errorf("agent loop reached its %d-turn limit", a.MaxTurns)
+}
+
+// Observers must not have a mutable alias to validated arguments.
+func emitRequest(emit func(core.StreamEvent), call core.ToolCall, usage core.Usage, recovered bool) {
+	if emit != nil {
+		call.Args = bytes.Clone(call.Args)
+		emit(core.StreamEvent{Kind: core.EventStep, Call: &call, Usage: usage, Recovered: recovered})
+	}
 }
 
 // resumeTool resolves a checkpointed call before asking the provider to continue.
-func resumeTool(ctx context.Context, request *core.StreamRequest, seen map[string]struct{},
-	dispatch func(context.Context, core.ToolCall) (core.ToolResult, error),
-) error {
+func (a Agent) resumeTool(ctx context.Context, request *core.StreamRequest, calls callGuard, emit func(core.StreamEvent)) error {
 	if len(request.Messages) == 0 {
 		return nil
 	}
@@ -127,20 +135,25 @@ func resumeTool(ctx context.Context, request *core.StreamRequest, seen map[strin
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := checkCall(*last.Call, request.Tools, seen); err != nil {
+	call := *last.Call
+	call.Args = bytes.Clone(call.Args)
+	if err := calls.admit(call); err != nil {
 		return err
 	}
-	reply, err := toolReply(ctx, *last.Call, dispatch)
+	if err := a.Recovery.verifyCheckpoint(call); err != nil {
+		return err
+	}
+	emitRequest(emit, call, core.Usage{}, true)
+	reply, err := toolReply(ctx, call, a.Dispatch, emit)
 	if err != nil {
 		return err
 	}
 	request.Messages = append(request.Messages, reply)
-	seen[last.Call.ID] = struct{}{}
 	return nil
 }
 
 // toolReply keeps recovery and first delivery on the same result contract.
-func toolReply(ctx context.Context, call core.ToolCall, dispatch func(context.Context, core.ToolCall) (core.ToolResult, error)) (core.Message, error) {
+func toolReply(ctx context.Context, call core.ToolCall, dispatch func(context.Context, core.ToolCall) (core.ToolResult, error), emit func(core.StreamEvent)) (core.Message, error) {
 	result, err := dispatch(ctx, call)
 	if err != nil {
 		return core.Message{}, err
@@ -148,19 +161,29 @@ func toolReply(ctx context.Context, call core.ToolCall, dispatch func(context.Co
 	if !result.Valid() {
 		return core.Message{}, fmt.Errorf("dispatcher returned an invalid result")
 	}
+	if emit != nil {
+		emit(core.StreamEvent{Kind: core.EventProgress, Text: string(result.Outcome)})
+	}
 	return core.Message{Role: core.RoleTool, CallID: call.ID, Result: &result}, nil
 }
 
-func checkCall(call core.ToolCall, tools []core.ToolDefinition, seen map[string]struct{}) error {
+type callGuard struct {
+	catalog map[string]argumentSchema
+	seen    map[string]bool
+}
+
+func (g callGuard) admit(call core.ToolCall) error {
 	args := bytes.TrimSpace(call.Args)
 	if call.ID == "" || len(args) == 0 || args[0] != '{' || !json.Valid(args) {
 		return fmt.Errorf("provider returned an invalid tool call")
 	}
-	if _, exists := seen[call.ID]; exists {
+	if g.seen[call.ID] {
 		return fmt.Errorf("provider repeated a tool call ID")
 	}
-	if call.Name == "" || !slices.ContainsFunc(tools, func(tool core.ToolDefinition) bool { return tool.Name == call.Name }) {
+	schema, ok := g.catalog[call.Name]
+	if !ok {
 		return fmt.Errorf("provider requested a tool outside the session catalog")
 	}
-	return nil
+	g.seen[call.ID] = true
+	return schema.checkArguments(args)
 }

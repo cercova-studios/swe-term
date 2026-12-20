@@ -28,13 +28,11 @@ func OpenToolJournal(path string) (*ToolJournal, error) {
 		return nil, fmt.Errorf("lock tool journal: %w", err)
 	}
 	if err := lockOwner(owner); err != nil {
-		owner.Close()
-		return nil, fmt.Errorf("lock tool journal: %w", err)
+		return nil, errors.Join(fmt.Errorf("lock tool journal: %w", err), owner.Close())
 	}
 	journal, err := core.NewFileControlJournal(path)
 	if err != nil {
-		owner.Close()
-		return nil, err
+		return nil, errors.Join(err, owner.Close())
 	}
 	return &ToolJournal{journal: journal, owner: owner}, nil
 }
@@ -48,4 +46,23 @@ func (j *ToolJournal) Close() error {
 	err := j.journal.Close()
 	j.journal = nil
 	return errors.Join(err, j.owner.Close())
+}
+
+func (j *ToolJournal) verifyCheckpoint(call core.ToolCall) error {
+	if j == nil {
+		return errors.New("pending tool call requires a trusted recovery checkpoint")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.journal == nil {
+		return errors.New("tool journal is closed")
+	}
+	_, prior, _, err := loadDispatch(j.journal, call)
+	if err != nil {
+		return err
+	}
+	if prior.ID == "" {
+		return errors.New("no journaled intent for recovered call")
+	}
+	return nil
 }

@@ -170,3 +170,13 @@ func write(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestRejectTurnsWithoutAgent(t *testing.T) {
+	t.Setenv("SWE_TERM_HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	for _, arg := range []string{"--turns=0", "--turns=8"} {
+		if _, err := Load([]string{arg}); err == nil || !strings.Contains(err.Error(), "--turns requires --agent") {
+			t.Errorf("%s: %v", arg, err)
+		}
+	}
+}

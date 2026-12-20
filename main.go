@@ -157,6 +157,10 @@ func runOnce(w io.Writer, provider core.Provider, res config.Result) error {
 	response, err := core.ObserveResponse(ch, func(event core.StreamEvent) {
 		switch event.Kind {
 		case core.EventStep:
+			if event.Recovered {
+				fmt.Fprintln(os.Stderr, "recovering", event.Call.Display())
+				break
+			}
 			usage.Add(event.Usage)
 			fmt.Fprintf(os.Stderr, "[%d] requested %s\n", usage.Turns, event.Call.Display())
 		case core.EventProgress:
