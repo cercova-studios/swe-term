@@ -37,10 +37,14 @@ const (
 	ControlLifecycleClaimed ControlEventKind = "lifecycle_claimed"
 	ControlLeaseReleased    ControlEventKind = "lease_released"
 	ControlCancelled        ControlEventKind = "cancelled"
+	ControlToolStarted      ControlEventKind = "tool_started"
+	ControlToolFinished     ControlEventKind = "tool_finished"
+	ControlToolMismatch     ControlEventKind = "tool_effect_mismatch"
 )
 
 const (
 	controlMonitorSchemaVersion = 1
+	dispatchSchemaVersion       = 2
 	maxDeclaredEffects          = 32
 )
 
@@ -59,6 +63,9 @@ type ControlEvent struct {
 	Identity      ReceiptIdentity
 	Receipt       VerificationReceipt
 	Claim         LifecycleClaim
+	Tool          *ToolIntent `json:",omitempty"`
+	Result        *ToolResult `json:",omitempty"`
+	Rewritten     bool        `json:",omitempty"`
 }
 
 // ControlMonitorState is a deliberately bounded in-memory monitor. The durable
@@ -77,6 +84,7 @@ type ControlMonitorState struct {
 	ApprovedAction string
 	ActiveLease    string
 	Declared       EffectDeclaration
+	PendingTool    ToolIntent
 
 	ReceiptObligation string
 	ReceiptTarget     ReceiptIdentity
@@ -105,7 +113,7 @@ func RejectedControlDecision(ruleID ControlRuleID) ControlDecision {
 // receipt before a lifecycle claim. It is a pure reducer; it does not execute
 // tools, persist a journal, or interpret policy text.
 func ApplyControlEvent(state ControlMonitorState, event ControlEvent) (ControlMonitorState, ControlDecision) {
-	if event.SchemaVersion != controlMonitorSchemaVersion {
+	if !validControlSchema(event) {
 		return state, RejectedControlDecision(ControlEventSchemaUnsupported)
 	}
 	if event.Sequence == 0 {
@@ -122,10 +130,17 @@ func ApplyControlEvent(state ControlMonitorState, event ControlEvent) (ControlMo
 		return state, RejectedControlDecision(ControlEventSequence)
 	}
 
+	if state.PendingTool.ID != "" && conflictsWithPendingTool(event.Kind) {
+		return state, RejectedControlDecision(ControlLeaseConflict)
+	}
 	next := state
 	decision := AcceptedControlDecision()
 
 	switch event.Kind {
+	case ControlToolStarted:
+		decision = startTool(&next, event)
+	case ControlToolFinished, ControlToolMismatch:
+		decision = finishTool(&next, event)
 	case ControlSetReceiptTarget:
 		if event.Obligation == "" || !event.Identity.Valid() {
 			decision = RejectedControlDecision(ControlReceiptInvalid)
@@ -168,7 +183,7 @@ func ApplyControlEvent(state ControlMonitorState, event ControlEvent) (ControlMo
 			decision = RejectedControlDecision(ControlEffectDeclarationInvalid)
 			break
 		}
-		next.Declared = copyEffectDeclaration(event.Declared)
+		next.Declared = event.Declared.Clone()
 	case ControlEffectObserved:
 		if event.Lease == "" || event.Lease != next.ActiveLease {
 			decision = RejectedControlDecision(ControlLeaseRequired)
@@ -263,18 +278,29 @@ func controlEventsEqual(left, right ControlEvent) bool {
 		left.Lease == right.Lease &&
 		left.Declared.Equal(right.Declared) &&
 		left.Observed == right.Observed &&
+		left.Rewritten == right.Rewritten &&
 		left.Obligation == right.Obligation &&
 		left.Identity.Equal(right.Identity) &&
 		left.Receipt == right.Receipt &&
-		left.Claim == right.Claim
+		left.Claim == right.Claim &&
+		toolEventsEqual(left, right)
 }
 
 func copyControlEvent(event ControlEvent) ControlEvent {
-	event.Declared = copyEffectDeclaration(event.Declared)
+	event.Declared = event.Declared.Clone()
+	if event.Tool != nil {
+		intent := *event.Tool
+		event.Tool = &intent
+	}
+	if event.Result != nil {
+		result := copyToolResult(*event.Result)
+		event.Result = &result
+	}
 	return event
 }
 
-func copyEffectDeclaration(declaration EffectDeclaration) EffectDeclaration {
+// Clone isolates the declaration from later changes by an adapter.
+func (declaration EffectDeclaration) Clone() EffectDeclaration {
 	declaration.Reads = append([]PathEffect(nil), declaration.Reads...)
 	declaration.Writes = append([]PathEffect(nil), declaration.Writes...)
 	declaration.Processes = append([]string(nil), declaration.Processes...)

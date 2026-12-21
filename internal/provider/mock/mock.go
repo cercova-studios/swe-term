@@ -18,6 +18,9 @@ type Provider struct {
 }
 
 func (p *Provider) Stream(ctx context.Context, req core.StreamRequest) (<-chan core.StreamEvent, error) {
+	if len(req.Tools) != 0 {
+		return nil, fmt.Errorf("provider does not support tool calls")
+	}
 	if len(req.Messages) == 0 {
 		return nil, fmt.Errorf("mock: empty StreamRequest.Messages")
 	}

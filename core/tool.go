@@ -29,17 +29,18 @@ type Invocation struct {
 }
 
 // ToolOutcome is the closed result vocabulary. Truncation, timeout,
-// cancellation, denial, and failure are distinct states and are never
+// cancellation, denial, interruption, and failure are distinct states and are never
 // flattened into successful text output (invariant 9).
 type ToolOutcome string
 
 const (
-	ToolOutcomeOK        ToolOutcome = "ok"
-	ToolOutcomeTruncated ToolOutcome = "truncated"
-	ToolOutcomeTimeout   ToolOutcome = "timeout"
-	ToolOutcomeCancelled ToolOutcome = "cancelled"
-	ToolOutcomeDenied    ToolOutcome = "denied"
-	ToolOutcomeFailed    ToolOutcome = "failed"
+	ToolOutcomeOK          ToolOutcome = "ok"
+	ToolOutcomeTruncated   ToolOutcome = "truncated"
+	ToolOutcomeTimeout     ToolOutcome = "timeout"
+	ToolOutcomeCancelled   ToolOutcome = "cancelled"
+	ToolOutcomeDenied      ToolOutcome = "denied"
+	ToolOutcomeFailed      ToolOutcome = "failed"
+	ToolOutcomeInterrupted ToolOutcome = "interrupted"
 )
 
 // ArtifactHandle points at the full, un-truncated payload behind a truncated
@@ -71,7 +72,7 @@ type ToolResult struct {
 // to the full payload.
 func (result ToolResult) Valid() bool {
 	switch result.Outcome {
-	case ToolOutcomeOK, ToolOutcomeTimeout, ToolOutcomeCancelled, ToolOutcomeDenied, ToolOutcomeFailed:
+	case ToolOutcomeOK, ToolOutcomeTimeout, ToolOutcomeCancelled, ToolOutcomeDenied, ToolOutcomeFailed, ToolOutcomeInterrupted:
 		return true
 	case ToolOutcomeTruncated:
 		return len(result.TruncatedFields) > 0 && result.Artifact != nil && result.Artifact.Valid()

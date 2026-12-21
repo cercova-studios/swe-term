@@ -5,15 +5,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"time"
 
 	"charm.land/glamour/v2"
 
+	"github.com/cercova-studios/swe-term/agent"
 	"github.com/cercova-studios/swe-term/core"
 	"github.com/cercova-studios/swe-term/internal/config"
 	"github.com/cercova-studios/swe-term/internal/provider/mock"
 	openaiprovider "github.com/cercova-studios/swe-term/internal/provider/openai"
+	"github.com/cercova-studios/swe-term/internal/sandbox"
 	"github.com/cercova-studios/swe-term/internal/telemetry"
 	"github.com/cercova-studios/swe-term/internal/tui"
 )
@@ -30,7 +33,6 @@ func main() {
 		os.Exit(2)
 	}
 	if res.Help {
-		fmt.Fprint(os.Stderr, config.Usage())
 		return
 	}
 
@@ -43,19 +45,63 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(2)
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := shutdownTracing(ctx); err != nil {
-			fmt.Fprintf(os.Stderr, "telemetry: flush failed: %v\n", err)
-		}
-	}()
+	code := run(res)
+	flushTracing(shutdownTracing)
+	os.Exit(code)
+}
 
-	provider, perr := newProvider(res.Config)
-	if perr == nil {
-		// Returns the provider unchanged when tracing is off.
-		provider = telemetry.WrapProvider(provider, res.Config.Provider)
+func run(res config.Result) (code int) {
+	var log *telemetry.AgentLog
+	if res.TracePath != "" {
+		var err error
+		log, err = telemetry.OpenAgentLog(res.TracePath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		defer func() {
+			if err := log.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, "incomplete agent trace:", err)
+				code = 1
+			}
+		}()
 	}
+	var session *sandbox.Session
+	if res.Agent {
+		var err error
+		session, err = sandbox.Open(sandbox.Podman{})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		defer func() {
+			if err := session.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				code = 1
+			}
+		}()
+	}
+	create := func(cfg config.Config) (core.Provider, error) {
+		p, err := newProvider(cfg)
+		if err != nil {
+			return nil, err
+		}
+		p = telemetry.WrapProvider(p, cfg.Provider)
+		if session != nil {
+			agent := agent.Agent{
+				Provider: p,
+				Tools:    []core.ToolDefinition{sandbox.Shell, sandbox.ReadOutput},
+				MaxTurns: res.Turns,
+				Dispatch: session.Dispatch,
+			}
+			if log != nil {
+				agent.BeginPrompt = log.BeginPrompt
+			}
+			p = agent
+		}
+		return p, nil
+	}
+	provider, perr := create(res.Config)
 
 	if res.Query == "" {
 		if err := tui.Run(tui.Options{
@@ -63,22 +109,22 @@ func main() {
 			Provider:    provider,
 			ProviderErr: perr,
 			LoadArgs:    os.Args[1:],
-			NewProvider: newProvider,
+			NewProvider: create,
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "%v\n", err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 	if perr != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", perr)
-		os.Exit(2)
+		return 2
 	}
 	if err := runOnce(os.Stdout, provider, res); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		flushTracing(shutdownTracing)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // flushTracing exists because os.Exit does not run deferred functions, so
@@ -97,7 +143,9 @@ func flushTracing(shutdown func(context.Context) error) {
 // assert observable behaviour, which means the rendered bytes have to be
 // reachable without redirecting the process's stdout.
 func runOnce(w io.Writer, provider core.Provider, res config.Result) error {
-	ch, err := provider.Stream(context.Background(), core.StreamRequest{
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	ch, err := provider.Stream(ctx, core.StreamRequest{
 		Messages:  []core.Message{{Role: core.RoleUser, Content: res.Query}},
 		Model:     res.Config.Model,
 		Reasoning: res.Config.Reasoning,
@@ -105,7 +153,30 @@ func runOnce(w io.Writer, provider core.Provider, res config.Result) error {
 	if err != nil {
 		return err
 	}
-	response, err := core.CollectResponse(ch)
+	var usage core.UsageTotals
+	response, err := core.ObserveResponse(ch, func(event core.StreamEvent) {
+		switch event.Kind {
+		case core.EventStep:
+			if event.Recovered {
+				fmt.Fprintln(os.Stderr, "recovering", event.Call.Display())
+				break
+			}
+			usage.Add(event.Usage)
+			fmt.Fprintf(os.Stderr, "[%d] requested %s\n", usage.Turns, event.Call.Display())
+		case core.EventProgress:
+			fmt.Fprintln(os.Stderr, event.Text)
+		}
+	})
+	if res.Agent {
+		if err == nil {
+			usage.Add(response.Usage)
+		}
+		cost := "unknown"
+		if err == nil && usage.CostKnown {
+			cost = fmt.Sprintf("$%.5f", usage.CostUSD)
+		}
+		fmt.Fprintf(os.Stderr, "%s · %d completed calls · %d tokens · %s\n", res.Config.Model, usage.Turns, usage.TotalTokens, cost)
+	}
 	if err != nil {
 		return err
 	}

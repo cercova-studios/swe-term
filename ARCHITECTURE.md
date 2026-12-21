@@ -80,14 +80,34 @@ limitations.
 
 ### Current runtime slice
 
-`main.runOnce` sends one `StreamRequest` to a `Provider`, collects the terminal
-stream into a `Response`, and renders it. The interactive TUI consumes the same
-provider event contract. There is not yet a multi-step tool-using agent loop.
+The TUI and one-shot CLI use the same stream contract. Ordinary chat sends
+one request per turn. With [`--agent`](main.go), [the Go loop](agent/loop.go)
+streams text and reports each tool request and outcome. A new call requires
+a completed provider response, a unique call ID, a name in the catalog and
+[validated arguments](agent/arguments.go). The local catalog accepts flat
+objects with named string and integer fields, required keys and integer
+minimums. Integer arguments must fit a signed 64-bit integer and use plain
+decimal digits with an optional minus sign. The Go adapters reject decimal
+points and exponents. The validator rejects extra or duplicate arguments and unsupported
+schema keywords. The final model call must answer.
 
-Because there is no loop, a trace of this slice is a single span per turn.
-`internal/telemetry` is in place and exports real `gen_ai.*` spans over OTLP,
-but its cross-turn value arrives with in-flight refactor 1; until then it
-earns its keep as per-turn cost and token attribution, not as a call tree.
+The [recovery fixture](agent/dispatch_crash_test.go) explicitly supplies
+the dispatch journal. A pending call blocks replay of any other call.
+Recovery requires a matching recorded intent and
+reports the request and outcome without charging another model turn.
+Ordinary chat history cannot authorize recovery. The disposable CLI session
+does not offer resume.
+Optional OTLP tracing wraps the inner provider once per model call.
+With `--agent --trace PATH`, the CLI creates a new mode-0600 JSONL file before
+opening the sandbox. [AgentLog](internal/telemetry/agent_log.go) observes
+prompt events synchronously and persists only allowlisted labels, timing and
+numeric usage. Write or close failures cause a nonzero exit. The file outlives
+the session and carries no dispatch or recovery authority.
+
+The OpenAI adapter uses structured messages and a response ID to continue
+tool exchanges within a prompt. Follow-ups use conversation text and the
+same disposable container. Live session resume remains a target. The crash
+fixture supplies the saved assistant request and its own isolated workspace.
 
 ## 5. Domain Types
 
@@ -96,6 +116,7 @@ earns its keep as per-turn cost and token attribution, not as a call tree.
 | `Message`, `StreamRequest`, `StreamEvent`, `Model` | Implemented | Provider-neutral request and streaming event vocabulary | [`core/provider.go`](core/provider.go) |
 | `Provider` | Implemented | Streams completions and exposes model capabilities | [`core/provider.go`](core/provider.go) |
 | `Usage`, `UsageTotals`, `Response` | Implemented | Provider-reported completion and session accounting. `Usage.InputTokens` is **uncached** input; `gen_ai.usage.input_tokens` is defined cache-inclusive, so exporters must reconstruct the total rather than copy the field | [`core/usage.go`](core/usage.go) |
+| Bounded tool loop | Implemented (opt-in agent) | Validates requests against the session catalog, dispatches serially and returns typed outcomes | [`agent/loop.go`](agent/loop.go) |
 | `Tool` | Implemented | Declares a versioned schema and executes a bounded invocation | [`core/tool.go`](core/tool.go) |
 | `EffectDeclaration` | Implemented | Per-invocation paths, processes, network destinations, and secret names, with an observation level | [`core/effect.go`](core/effect.go) |
 | `SessionStore` | Target | Persists sessions, journal checkpoints, task snapshots, and receipt indexes | [`core/`](core/) |
@@ -174,6 +195,8 @@ may refine their representation without weakening Sections 6 or 10.
   stream semantics.
 - **Observability decorators — implemented.** Wrap any `core.Provider` to emit
   telemetry without changing stream semantics.
+  For per-prompt diagnostics, `agent.Agent.BeginPrompt` creates an observer
+  before streaming. Observers must leave requests and events unchanged.
   [`internal/telemetry`](internal/telemetry) is the first such decorator: it
   traces each `Stream` call with OpenTelemetry `gen_ai.*` attributes and is a
   strict pass-through, forwarding every `StreamEvent` unchanged, in order, and
@@ -184,15 +207,30 @@ may refine their representation without weakening Sections 6 or 10.
   `core` (invariant 13). Tracing is off unless an OTLP endpoint is
   configured, so a default local run opens no connection. Design evidence:
   [Instrument swe-term with GenAI tracing conventions (#43)](https://github.com/cercova-studios/swe-term/issues/43).
-- **Tool adapters — contract implemented, adapters target.** Add bounded actions with the same manifest, effect,
+- **Tool adapters — local sandbox implemented.** [The session](internal/sandbox/shell.go)
+  accepts a host-selected [backend](internal/sandbox/backend.go). Agent mode
+  approves only the offline shell and reads of its own [output artifacts](internal/sandbox/output.go).
+  The session checks the backend's isolation profile before opening it,
+  binds approval to its declared process and checks the observed process
+  at launch. It owns deadlines, output limits, journal and reset policy.
+  [Main](main.go) selects [Podman](internal/sandbox/podman.go), the first
+  backend. It owns image checks, process isolation and container cleanup.
+  The guest receives no checkout mount or provider key. A new backend must
+  pass the [offline session tests](internal/sandbox/shell_test.go).
+  Exit removes the private session journal. Add bounded actions with the same manifest, effect,
   journal, and receipt contracts in every implementation language
   ([`core/tool.go`](core/tool.go),
   [`core/effect.go`](core/effect.go),
   [`core/journal.go`](core/journal.go)). The
-  manifest declares a replay policy: the journal records a call's intent
-  before its effect, and on resume a call cut off mid-run reruns only if it
-  is declared replay-safe; otherwise it ends with an explicit `interrupted`
-  result, never a silent rerun (invariant 9).
+  future tool manifest declares a replay policy. The local dispatcher already
+  enforces the journaled replay rules for the harness-owned fixture. The host
+  assigns one private session journal per isolated workspace and supplies the
+  persisted request when resuming. A version 2 `tool_effect_mismatch`
+  records the unexpected effect, invalidates the current receipt and
+  settles the call as failed in one event. A rewritten result stores only
+  a rewrite flag for the arguments. Redelivery reconstructs them from
+  the matching, fingerprinted request. Approval, confinement, effect observation
+  and output sanitization are trusted adapter responsibilities.
 - **Analyzer/enrichment adapters — target.** Add pre-model context with explicit
   source, version, scope completeness, and freshness. The Fleet CPG engine is
   the first such adapter (target; not yet implemented): a code property graph
@@ -222,7 +260,10 @@ may refine their representation without weakening Sections 6 or 10.
   the session result; the core validates it, providers declare support, and a
   violation is a failure. Submissions carry a caller request ID, and a
   repeated ID returns the existing submission. Go programs import `core`.
-  `agent` excludes product packages.
+  The [agent kernel](agent/) imports only `core` and the Go standard library.
+  It owns loop execution, approval callbacks, dispatch and recovery.
+  [Tool event validation](core/tool_event.go) stays with the journal reducer
+  so replay works without loading the kernel.
   The client-over-protocol shape keeps one implementation of the core across
   languages. obsidian-agent's requests OA-001 to OA-003
   ([ledger](docs/cross-project/obsidian-agent.md)) are its first contract.
@@ -313,12 +354,11 @@ These are non-negotiable and require mechanical enforcement or tests:
 
 These are accepted direction, not completed runtime claims:
 
-1. **One-shot stream to agent loop.** Introduce tool dispatch and steering while
-   retaining the current provider completion invariant.
-2. **Tool safety contract.** Replace the planned `ReadOnly() bool` design with
-   per-invocation effect declarations before landing the first mutating tool.
-   Contract landed (`core/effect.go`, `tool.go`, `journal.go`); the
-   first mutating tool is still pending.
+1. **One-shot stream to agent loop.** Agent mode supports tool dispatch and
+   interruption. In-flight steering remains a target.
+2. **Tool safety contract.** Per-invocation declarations and the dispatcher
+   cover the disposable shell and its output reader. Editing a host checkout
+   requires its own confinement and approval contract.
 3. **State expansion.** Define session snapshot, obligation ledger, mutation
    lease, receipt index, and durable control journal before production
    persistence.

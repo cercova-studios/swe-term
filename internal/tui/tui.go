@@ -120,7 +120,7 @@ func newModel(opts Options) model {
 	vp.KeyMap.Left.SetEnabled(false)
 	vp.KeyMap.Right.SetEnabled(false)
 
-	return model{
+	m := model{
 		viewport:    vp,
 		input:       in,
 		cfg:         opts.Result.Config,
@@ -133,6 +133,10 @@ func newModel(opts Options) model {
 		streamLine:  -1,
 		follow:      true,
 	}
+	if opts.Result.Agent {
+		m.append("system", fmt.Sprintf("Offline Python sandbox · /work is temporary · %d calls per prompt · Esc interrupts", opts.Result.Turns))
+	}
+	return m
 }
 
 func (m model) Init() tea.Cmd {
@@ -181,6 +185,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, waitStream(msg.id, msg.ch)
 		}
 		switch msg.ev.Kind {
+		case core.EventStep:
+			if msg.ev.Recovered {
+				m.append("recovering", msg.ev.Call.Display())
+				break
+			}
+			m.sessionUsage.Add(msg.ev.Usage)
+			m.lastUsage = msg.ev.Usage
+			if m.streamRaw != "" {
+				m.paintAssistant(m.streamRaw, true)
+			}
+			m.streamLine = -1
+			m.streamRaw = ""
+			m.append("requested", msg.ev.Call.Display())
+		case core.EventProgress:
+			m.append("tool", msg.ev.Text)
 		case core.EventText:
 			if m.streamCompleted {
 				return m, m.failStream(msg.id, msg.ch, "provider stream: text after completion")
@@ -564,7 +583,7 @@ func (m model) inputChrome() string {
 	}
 	box := inputBoxStyle.Width(max(1, w-2)).Render(m.input.View())
 	menu := m.slashMenuView()
-	status := statusStyle.MaxWidth(w).Render(formatStatusLine(statusState{
+	status := statusStyle.Width(w).Render(formatStatusLine(statusState{
 		Model:     m.cfg.Model,
 		Reasoning: m.cfg.Reasoning,
 		Last:      m.lastUsage,
