@@ -17,7 +17,7 @@ import (
 
 var ReadOutput = core.ToolDefinition{
 	Name:        "read_output",
-	Description: "Read the next 4096 bytes of a saved shell output by Artifact.ID and byte offset, starting at 4096 after the preview.",
+	Description: "Read the next 4096 bytes of a saved shell output by Artifact.ID and byte offset, starting at 4096 after the preview. Use plain integer digits for offset, without a decimal point or exponent.",
 	Schema:      json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"offset":{"type":"integer","minimum":0}},"required":["id","offset"],"additionalProperties":false}`),
 }
 

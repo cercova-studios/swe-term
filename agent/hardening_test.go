@@ -14,7 +14,7 @@ import (
 
 func TestRejectInvalidToolExchange(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object","required":["offset"],"properties":{"offset":{"type":"integer","minimum":0}},"additionalProperties":false}`)
-	for _, args := range []string{`{}`, `{"offset":-1}`, `{"offset":"0"}`, `{"offset":0,"extra":1}`, `{"offset":null}`, `{"offset":1,"offset":0}`} {
+	for _, args := range []string{`{}`, `{"offset":-1}`, `{"offset":1.0}`, `{"offset":1e3}`, `{"offset":9223372036854775808}`, `{"offset":"0"}`, `{"offset":0,"extra":1}`, `{"offset":null}`, `{"offset":1,"offset":0}`} {
 		call := core.ToolCall{ID: "a", Name: "page", Args: json.RawMessage(args)}
 		req := core.StreamRequest{Tools: []core.ToolDefinition{{Name: call.Name, Schema: schema}}}
 		p := fixtureProvider(func(core.StreamRequest) ([]core.StreamEvent, error) {
@@ -150,5 +150,38 @@ func TestRejectCatalogMutation(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("accepted altered schema")
+	}
+}
+
+func TestPendingCallBlocksHistoricalReplay(t *testing.T) {
+	j, err := OpenToolJournal(filepath.Join(t.TempDir(), "journal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	_, old := fixtureCall("read-pending")
+	pending := old
+	pending.Call.ID = "pending"
+	allow := func(context.Context, DispatchRequest) error { return nil }
+	execute := func(_ context.Context, in core.Invocation, _ func(core.ObservedEffect) error) (core.ToolResult, error) {
+		if in.ID == pending.Call.ID {
+			return core.ToolResult{}, context.Canceled
+		}
+		return core.ToolResult{Outcome: core.ToolOutcomeOK}, nil
+	}
+	if _, err := Dispatch(t.Context(), j, old, allow, execute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Dispatch(t.Context(), j, pending, allow, execute); err != context.Canceled {
+		t.Fatalf("expected interrupted executor: %v", err)
+	}
+	if err := j.verifyCheckpoint(old.Call); err == nil {
+		t.Error("accepted stale checkpoint")
+	}
+	if _, err := Dispatch(t.Context(), j, old, allow, execute); err == nil {
+		t.Error("replayed stale result")
+	}
+	if err := j.verifyCheckpoint(pending.Call); err != nil {
+		t.Fatal(err)
 	}
 }

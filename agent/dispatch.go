@@ -54,10 +54,6 @@ func Dispatch(
 	if result != nil {
 		return *result, nil
 	}
-	if state.PendingTool.ID != "" && state.PendingTool != prior {
-		return core.ToolResult{}, fmt.Errorf("a different tool call is awaiting recovery")
-	}
-
 	record := func(event core.ControlEvent) error {
 		return appendControl(journal, &state, event)
 	}
@@ -206,5 +202,10 @@ func loadDispatch(journal core.ControlJournal, call core.ToolCall) (core.Control
 		state = next
 		return nil
 	})
+	// Both checkpoint verification and cached results must respect the
+	// active call, even when the requested ID has a valid historical result.
+	if err == nil && state.PendingTool.ID != "" && state.PendingTool != prior {
+		return state, prior, nil, fmt.Errorf("a different tool call is awaiting recovery")
+	}
 	return state, prior, result, err
 }

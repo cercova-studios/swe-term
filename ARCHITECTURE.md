@@ -83,14 +83,17 @@ limitations.
 The TUI and one-shot CLI use the same stream contract. Ordinary chat sends
 one request per turn. With [`--agent`](main.go), [the Go loop](agent/loop.go)
 streams text and reports each tool request and outcome. A new call requires
-a completed provider response, a unique tool name in the catalog and
+a completed provider response, a unique call ID, a name in the catalog and
 [validated arguments](agent/arguments.go). The local catalog accepts flat
 objects with named string and integer fields, required keys and integer
-minimums. The validator rejects extra or duplicate arguments and unsupported
+minimums. Integer arguments must fit a signed 64-bit integer and use plain
+decimal digits with an optional minus sign. The Go adapters reject decimal
+points and exponents. The validator rejects extra or duplicate arguments and unsupported
 schema keywords. The final model call must answer.
 
 The [recovery fixture](agent/dispatch_crash_test.go) explicitly supplies
-the dispatch journal. Recovery requires a matching recorded intent and
+the dispatch journal. A pending call blocks replay of any other call.
+Recovery requires a matching recorded intent and
 reports the request and outcome without charging another model turn.
 Ordinary chat history cannot authorize recovery. The disposable CLI session
 does not offer resume.
