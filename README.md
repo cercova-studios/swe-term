@@ -18,6 +18,9 @@ and converts HTML or born-digital PDFs into ebooks.
 
 ## Run an Astra agent
 
+Agent mode uses Podman, the first sandbox backend. If Podman is unavailable,
+agent mode stops. Ordinary chat needs no sandbox.
+
 Set `OPENAI_API_KEY` and start local Podman (on macOS, `podman machine start`
 for an existing VM). Provision the image once with `podman pull docker.io/library/python:3.12-slim`.
 

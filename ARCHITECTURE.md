@@ -205,10 +205,15 @@ may refine their representation without weakening Sections 6 or 10.
   configured, so a default local run opens no connection. Design evidence:
   [Instrument swe-term with GenAI tracing conventions (#43)](https://github.com/cercova-studios/swe-term/issues/43).
 - **Tool adapters — local sandbox implemented.** [The session](internal/sandbox/shell.go)
-  interprets explicit agent mode as approval for a private, network-disabled
-  Podman container and reads of its own [output artifacts](internal/sandbox/output.go).
-  The host observes the Podman process boundary. Container isolation bounds
-  internal effects. The shell receives no project mount or provider key.
+  accepts a host-selected [backend](internal/sandbox/backend.go). Agent mode
+  approves only the offline shell and reads of its own [output artifacts](internal/sandbox/output.go).
+  The session checks the backend's isolation profile before opening it,
+  binds approval to its declared process and checks the observed process
+  at launch. It owns deadlines, output limits, journal and reset policy.
+  [Main](main.go) selects [Podman](internal/sandbox/podman.go), the first
+  backend. It owns image checks, process isolation and container cleanup.
+  The guest receives no checkout mount or provider key. A new backend must
+  pass the [offline session tests](internal/sandbox/shell_test.go).
   Exit removes the private session journal. Add bounded actions with the same manifest, effect,
   journal, and receipt contracts in every implementation language
   ([`core/tool.go`](core/tool.go),

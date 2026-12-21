@@ -69,7 +69,7 @@ func run(res config.Result) (code int) {
 	var session *sandbox.Session
 	if res.Agent {
 		var err error
-		session, err = sandbox.Open()
+		session, err = sandbox.Open(sandbox.Podman{})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2

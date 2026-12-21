@@ -17,17 +17,30 @@ func TestOfflineSession(t *testing.T) {
 	if os.Getenv("SWE_TEST_PODMAN") != "1" {
 		t.Skip("set SWE_TEST_PODMAN=1 with the local Python image available")
 	}
+	s, shell := testOfflineBackend(t, Podman{})
+	runtime := s.runtime.(*podmanRuntime)
+	if err := runtime.command(t.Context(), "rm", "--force", runtime.name).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := shell("echo restarted"); got.Output != "restarted\n" {
+		t.Fatalf("lost container: %+v", got)
+	}
+}
+
+// Every real backend must pass this journey with its production policy.
+func testOfflineBackend(t *testing.T, backend Backend) (*Session, func(string) core.ToolResult) {
+	t.Helper()
 	t.Setenv("SWE_HOST_CANARY", "host-only")
 	t.Setenv("OPENAI_API_KEY", "synthetic-isolation-canary")
-	s, err := Open()
+	s, err := Open(backend)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if err := s.Close(); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
 	shell := func(command string) core.ToolResult {
 		t.Helper()
 		args, _ := json.Marshal(map[string]string{"command": command})
@@ -44,6 +57,8 @@ func TestOfflineSession(t *testing.T) {
 	check := fmt.Sprintf(`python - <<'PY'
 import os, socket
 assert os.getuid() != 0
+assert os.getcwd() == '/work'
+assert os.statvfs('/').f_flag & os.ST_RDONLY
 assert not os.path.exists(%q)
 assert not os.path.exists('/run/podman/podman.sock')
 assert 'SWE_HOST_CANARY' not in os.environ
@@ -82,18 +97,19 @@ PY`, host)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	got, err := s.Dispatch(ctx, core.ToolCall{Name: "shell", ID: rand.Text(), Args: json.RawMessage(`{"command":"sleep 90"}`)})
-	if err != nil || got.Outcome != core.ToolOutcomeCancelled || s.running {
+	if err != nil || got.Outcome != core.ToolOutcomeCancelled {
 		t.Fatalf("interruption: %+v %v", got, err)
 	}
 	if got := shell("test ! -e x"); got.Outcome != core.ToolOutcomeOK {
 		t.Fatalf("reset: %+v", got)
 	}
-	if err := s.command(t.Context(), "rm", "--force", s.name).Run(); err != nil {
-		t.Fatal(err)
+	if got := shell("touch before_overflow && python -c 'print(1048576*chr(120))'"); got.Outcome != core.ToolOutcomeFailed || got.Artifact != nil {
+		t.Fatalf("output cap: %s", got.Outcome)
 	}
-	if got := shell("echo restarted"); got.Output != "restarted\n" {
-		t.Fatalf("lost container: %+v", got)
+	if got := shell("test ! -e before_overflow"); got.Outcome != core.ToolOutcomeOK {
+		t.Fatalf("reset after overflow: %+v", got)
 	}
+	return s, shell
 }
 
 func checkLostOutput(t *testing.T, s *Session, id string, read, shell func(string) core.ToolResult) {
